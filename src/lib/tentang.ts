@@ -1,26 +1,33 @@
 // Isi halaman Tentang kami. Diambil dari pitch deck SubTen (BTN Housingpreneur 2026, kategori
 // Housing Innovation). Ubah di sini bila tim, tarif, atau kontak berganti.
+// Foto tim dipotong dari foto di pitch deck v3 (kepala dan bahu, 192 px, latar transparan).
+import fotoAmri from '../assets/tim/amri.webp'
+import fotoAnang from '../assets/tim/anang.webp'
+import fotoDaffa from '../assets/tim/daffa.webp'
+import fotoZhillan from '../assets/tim/zhillan.webp'
 
 export interface Anggota {
   nama: string
   peran: string
+  /** URL foto persegi; tanpa foto, kartu menampilkan inisial */
+  foto?: string
 }
 
 export const TIM: Anggota[] = [
-  { nama: 'Zhillan Qisa Zhahiran', peran: 'Ketua tim' },
-  { nama: 'M. Amri Amiruddin', peran: 'Anggota' },
-  { nama: 'Muhammad Daffa Fahreza', peran: 'Anggota' },
+  { nama: 'Zhillan Qisa Zhahiran', peran: 'Ketua tim', foto: fotoZhillan },
+  { nama: 'M. Amri Amiruddin', peran: 'Anggota', foto: fotoAmri },
+  { nama: 'Muhammad Daffa Fahreza', peran: 'Anggota', foto: fotoDaffa },
 ]
 
-export const PEMBIMBING: Anggota = { nama: 'Assoc. Prof. Dr. Anang Wahyu Sejati, S.T., M.T.', peran: 'Dosen pembimbing' }
+export const PEMBIMBING: Anggota = { nama: 'Assoc. Prof. Dr. Anang Wahyu Sejati, S.T., M.T.', peran: 'Dosen pembimbing', foto: fotoAnang }
 
 /** Kontak kerja sama. null = belum diisi; halaman menampilkan penanda, bukan alamat palsu. */
 export const KONTAK: { email: string | null; whatsapp: string | null; instagram: string | null } = {
   email: null,
   /** nomor internasional tanpa tanda plus, mis. 6281234567890 */
   whatsapp: null,
-  /** nama akun tanpa @ */
-  instagram: null,
+  /** nama akun tanpa @ (akun SubTen.id di pitch deck) */
+  instagram: 'subten.id',
 }
 
 export const REPO = 'https://github.com/zhillanqisa/BTN-Housing-App'

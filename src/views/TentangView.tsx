@@ -72,13 +72,25 @@ function Judul({ eyebrow, children, isi }: { eyebrow: string; children: ReactNod
 
 function KartuOrang({ a, utama }: { a: Anggota; utama?: boolean }) {
   return (
-    <div className="flex items-center gap-3">
-      <span
-        aria-hidden="true"
-        className={cx('grid size-11 shrink-0 place-items-center rounded-full text-[14px] font-bold tracking-tight', utama ? 'bg-ink text-surface' : 'bg-surface-2 text-ink ring-1 ring-line-2')}
-      >
-        {inisial(a.nama)}
-      </span>
+    <div className="flex items-center gap-3.5">
+      {a.foto ? (
+        <img
+          src={a.foto}
+          alt=""
+          width={56}
+          height={56}
+          loading="lazy"
+          decoding="async"
+          className={cx('size-14 shrink-0 rounded-full bg-surface-2 object-cover', utama ? 'ring-2 ring-accent ring-offset-2 ring-offset-surface' : 'ring-1 ring-line-2')}
+        />
+      ) : (
+        <span
+          aria-hidden="true"
+          className={cx('grid size-14 shrink-0 place-items-center rounded-full text-[15px] font-bold tracking-tight', utama ? 'bg-ink text-surface' : 'bg-surface-2 text-ink ring-1 ring-line-2')}
+        >
+          {inisial(a.nama)}
+        </span>
+      )}
       <span className="min-w-0">
         <span className="block text-[14.5px] font-bold leading-snug text-ink">{a.nama}</span>
         <span className="block text-[12.5px] text-ink-3">{a.peran}</span>

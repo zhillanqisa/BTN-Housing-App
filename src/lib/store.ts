@@ -96,7 +96,8 @@ export const useApp = create<AppState>()((set, get) => ({
   banding: [],
   tema: temaAwal(),
   modePeta: 'laju',
-  tigaD: true,
+  // peta dibuka tegak dari atas; tampilan miring (3D) lewat tombol 3D
+  tigaD: false,
   konteks: {},
   lapisKonteks: null,
   wilayah: WILAYAH_AWAL,
