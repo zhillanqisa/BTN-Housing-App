@@ -189,7 +189,29 @@ function PerkiraanBiaya({ r, tenor }: { r: RencanaAdaptasi; tenor: number }) {
   return (
     <div className="rounded-[14px] border border-line p-3">
       <p className="text-[14px] font-bold text-ink">Perkiraan biaya</p>
-      <div className="mt-2 grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] gap-2">
+      {/* ajakan ukur dibuat menonjol: banyak orang tidak tahu luas lantai rumahnya, dan tidak sadar bisa mengukur di peta */}
+      <button
+        type="button"
+        onClick={mulaiUkur}
+        className="group mt-2 flex w-full items-center gap-3 rounded-[12px] border border-accent/35 bg-accent/10 p-2.5 text-left transition-colors hover:bg-accent/15 active:scale-[0.99]"
+      >
+        <span className="grid size-10 shrink-0 place-items-center rounded-[10px] bg-accent text-accent-ink">
+          <Ruler size={20} weight="bold" aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px] font-bold leading-tight text-ink">
+            {dariPeta ? `${fmt(luas)} m², diukur di peta` : 'Ukur luas rumah di peta'}
+          </span>
+          <span className="mt-0.5 block text-[11.5px] leading-snug text-ink-2">
+            {dariPeta ? 'Luas lantai di bawah terisi dari bentuk yang digambar.' : 'Belum tahu luasnya? Ketuk atap rumah, luas terisi sendiri.'}
+          </span>
+        </span>
+        <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-surface px-2.5 py-1.5 text-[12px] font-bold text-accent shadow-sm transition-transform group-hover:translate-x-0.5">
+          {dariPeta ? 'Ukur ulang' : 'Ukur'}
+          <CaretRight size={12} weight="bold" aria-hidden="true" />
+        </span>
+      </button>
+      <div className="mt-2.5 grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] gap-2">
         <div>
           <label htmlFor="isian-luas" className="text-[12px] font-semibold text-ink-2">
             Luas lantai
@@ -211,13 +233,9 @@ function PerkiraanBiaya({ r, tenor }: { r: RencanaAdaptasi; tenor: number }) {
             />
             <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-ink-3">m²</span>
           </span>
-          <button type="button" onClick={mulaiUkur} className="mt-1.5 inline-flex items-center gap-1 text-[12px] font-semibold text-ink underline-offset-2 hover:underline">
-            <Ruler size={14} aria-hidden="true" /> {dariPeta ? 'Ukur ulang di peta' : 'Ukur di peta'}
-          </button>
-          <span id="bantuan-luas" className="sr-only">
-            Ketik luas ({ADAPTASI_LUAS_BATAS.min} sampai {ADAPTASI_LUAS_BATAS.max} m²) atau gambar bentuk rumah di peta.
+          <span id="bantuan-luas" className="mt-1.5 block text-[11px] leading-snug text-ink-3">
+            atau ketik sendiri, {ADAPTASI_LUAS_BATAS.min} sampai {ADAPTASI_LUAS_BATAS.max} m²
           </span>
-          {dariPeta && <span className="mt-0.5 block text-[11px] text-ink-3">dari gambar di peta</span>}
         </div>
         <label className="block">
           <span className="text-[12px] font-semibold text-ink-2">Harga per m², sekali</span>
