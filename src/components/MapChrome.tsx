@@ -256,6 +256,7 @@ function CatatanTema() {
       turun mengikuti laju tiap piksel selama {tenor} tahun; di luar lingkaran = permukaan hari ini. Kedalaman dilebih-lebihkan{' '}
       {SIMULASI_TANAH.skalaTegak}× supaya terlihat; makin gelap, makin dalam. Garis kuning berangka = perkiraan turun nyata (cm).
       Bangunan ikut turun bersama tanahnya dan dibuat tembus pandang supaya bentuk tanah terlihat. Bukan ukuran per bangunan.
+      Pohon, lampu jalan, dan mobil hanya hiasan, bukan data.
       <button
         type="button"
         onClick={putarSimulasi}

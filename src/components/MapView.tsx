@@ -2,11 +2,11 @@
 // Bila dataset punya grid: laju/kategori tampil per piksel (sekitar 80 m) dan titik terpilih
 // disorot sebagai blok piksel. Tanpa grid (mis. data unggahan): koroplet per kelurahan.
 import { useEffect, useRef, useState } from 'react'
-import { Map as PetaGL, Marker, Popup, addProtocol, setWorkerUrl, type GeoJSONSource, type ImageSource, type MapLayerMouseEvent, type PaddingOptions } from 'maplibre-gl'
+import { Map as PetaGL, Marker, Popup, addProtocol, setWorkerUrl, type GeoJSONSource, type ImageSource, type FilterSpecification, type MapGeoJSONFeature, type MapLayerMouseEvent, type PaddingOptions } from 'maplibre-gl'
 import type { ExpressionSpecification, GeoJSONSourceSpecification, StyleSpecification } from '@maplibre/maplibre-gl-style-spec'
 // MapLibre v6 memuat worker dari file terpisah; Vite membundelnya lewat ?worker&url.
 import urlPekerja from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
-import { KAMERA_PILIH, LABEL_KATEGORI, LAJU_BINS, MAP, RAMP, SATELIT, UKUR_ZOOM, UKUR_ZOOM_MAKS, WARNA_AIR, WARNA_KATEGORI } from '../lib/config'
+import { DEKOR_3D, KAMERA_PILIH, WARNA_ALAM, LABEL_KATEGORI, LAJU_BINS, MAP, RAMP, SATELIT, UKUR_ZOOM, UKUR_ZOOM_MAKS, WARNA_AIR, WARNA_KATEGORI } from '../lib/config'
 import { geojsonPeta } from '../lib/data'
 import { fmt } from '../lib/format'
 import { mergeBBox, polygonsOf } from '../lib/geo'
@@ -17,17 +17,23 @@ import { geserAtasPx, layarKecil, PECAHAN_SEDANG } from '../lib/layar'
 import { bacaLokasi } from '../lib/lokasi'
 import { binLaju, hitungProyeksi, klasifikasi, teksProyeksi } from '../lib/risk'
 import { jembatanPeta, kawasanById, useApp } from '../lib/store'
-import { faseSimulasi, gambarKedalaman, isiUbinTerrarium, konturTurun, lingkaranSim, susunMedan, type MedanTurun } from '../lib/tema3d'
+import { susunDekor, type BahanDekor, type BidangDasar } from '../lib/dekor3d'
+import { elevasiDi, faseSimulasi, gambarKedalaman, isiUbinTerrarium, jarakM, konturTurun, lingkaranSim, susunMedan, type MedanTurun } from '../lib/tema3d'
 import { cincinBangunan } from '../lib/ukur'
 import { wilayahById, wilayahDiTitik } from '../lib/wilayah'
 import type { BBox, Kawasan, ModePeta, Position, Tema, Tenor, Thresholds } from '../lib/types'
 import { Notice } from '../ui/primitives'
+import { LapisDekor } from './lapisDekor'
 import PanelUkur from './UkurLuas'
 
 setWorkerUrl(urlPekerja)
 
 const SRC = 'pa-kawasan'
 const L_ISI = 'pa-kawasan-isi'
+const L_RTH_LAHAN = 'pa-rth-lahan'
+const L_RTH_TAMAN = 'pa-rth-taman'
+const L_RTH_RUMPUT = 'pa-rth-rumput'
+const L_RTH_HUTAN = 'pa-rth-hutan'
 const L_ARSIR = 'pa-kawasan-arsir'
 const L_GARIS = 'pa-kawasan-garis'
 const L_PILIH_LUAR = 'pa-pilih-luar'
@@ -399,6 +405,7 @@ function pasangSimulasi(map: PetaGL, medan: MedanTurun): void {
   // kamera tidak ikut turun bersama tanah di tengah layar: yang turun tanahnya, bukan pandangan
   map.setCenterClampedToGround(false)
   if (map.getTerrain()?.source !== SRC_SIM_DEM) map.setTerrain({ source: SRC_SIM_DEM, exaggeration: 1 })
+  lapisDekor?.sampelUlang()
 }
 
 /** Lepas simulasi: terrain kembali ke DEM nyata (3D) atau datar (2D). */
@@ -411,6 +418,7 @@ function lepasSimulasi(map: PetaGL, tigaD: boolean): void {
   map.setCenterClampedToGround(true)
   aturTampilanSim(map)
   terapkanMedan(map, tigaD, useApp.getState().tema === 'dark')
+  lapisDekor?.sampelUlang()
 }
 
 /** Selama simulasi: warna piksel dihaluskan dan ditipiskan, bangunan tembus pandang, supaya bentuk permukaan
@@ -422,6 +430,75 @@ function aturTampilanSim(map: PetaGL): void {
     map.setPaintProperty(L_GRID, 'raster-opacity', opasitasGrid(s))
   }
   if (map.getLayer(L_BANGUNAN)) map.setPaintProperty(L_BANGUNAN, 'fill-extrusion-opacity', simAktif ? OPASITAS_BANGUNAN.sim : OPASITAS_BANGUNAN[s.tema])
+}
+
+// ---------- hiasan 3D: pohon, lampu jalan, mobil (lib/dekor3d.ts, lapisDekor.ts) ----------
+const L_DEKOR = 'pa-dekor-3d'
+let lapisDekor: LapisDekor | null = null
+let dekorPusat: Position | null = null
+let batalDekor: (() => void) | null = null
+let pewaktuSampel = 0
+
+/** Tinggi tanah mentah (m, tanpa pelebih-lebihan) di lng/lat: DEM simulasi saat simulasi tampil, selain itu
+ *  terrain yang tergambar dibagi pelebih-lebihannya. */
+function tinggiMentah(map: PetaGL, lng: number, lat: number): number {
+  if (simAktif && medanKini) return elevasiDi(medanKini.medan, lng, lat)
+  const t = (map as unknown as { terrain?: { exaggeration: number } | null }).terrain
+  if (!t || t.exaggeration <= 1e-6) return 0
+  return (map.queryTerrainElevation([lng, lat]) ?? 0) / t.exaggeration
+}
+
+/** Bahan hiasan dari ubin peta dasar yang termuat: jalan, bangunan, air, dan lahan hijau. */
+function bahanDekor(map: PetaGL): BahanDekor {
+  const bahan: BahanDekor = { jalan: [], bangunan: [], hijau: [], air: [] }
+  const ambil = (lapis: string) => map.querySourceFeatures(SRC_DASAR, { sourceLayer: lapis })
+  const bidang = (ke: BidangDasar[], kelas: string, g: MapGeoJSONFeature['geometry']) => {
+    if (g.type === 'Polygon') ke.push({ kelas, cincin: g.coordinates as Position[][] })
+    else if (g.type === 'MultiPolygon') for (const p of g.coordinates) ke.push({ kelas, cincin: p as Position[][] })
+  }
+  for (const f of ambil('transportation')) {
+    const kelas = String(f.properties?.class ?? '')
+    if (!(kelas in DEKOR_3D.lebarJalanM) || f.properties?.brunnel === 'tunnel') continue
+    const g = f.geometry
+    if (g.type === 'LineString') bahan.jalan.push({ kelas, titik: g.coordinates as Position[] })
+    else if (g.type === 'MultiLineString') for (const t of g.coordinates) bahan.jalan.push({ kelas, titik: t as Position[] })
+  }
+  for (const f of ambil('building')) bidang(bahan.bangunan, 'building', f.geometry)
+  for (const f of ambil('water')) bidang(bahan.air, String(f.properties?.class ?? 'water'), f.geometry)
+  for (const f of ambil('landcover')) {
+    const kelas = String(f.properties?.class ?? '')
+    if (kelas === 'wood' || kelas === 'forest' || kelas === 'grass') bidang(bahan.hijau, kelas, f.geometry)
+  }
+  for (const f of ambil('landuse')) if (f.properties?.class === 'cemetery') bidang(bahan.hijau, 'cemetery', f.geometry)
+  for (const f of ambil('park')) bidang(bahan.hijau, 'park', f.geometry)
+  return bahan
+}
+
+/** Hiasan tampil di tampilan 3D (bukan saat mengukur rumah). Disusun ulang setelah peta diam bila pusat peta
+ *  bergeser lebih dari geserUlangM dari pusat susunan terakhir; selain itu cukup baca ulang tinggi tanahnya. */
+function aturDekor(map: PetaGL): void {
+  const l = lapisDekor
+  if (!l || !map.getLayer(L_DEKOR)) return
+  const s = useApp.getState()
+  const boleh = s.tigaD && !s.ukur && !!map.getTerrain() && !!map.getSource(SRC_DASAR)
+  l.aturAktif(boleh)
+  if (!boleh || map.getZoom() < DEKOR_3D.zoomMin) {
+    batalDekor?.()
+    batalDekor = null
+    return
+  }
+  const c = map.getCenter()
+  if (dekorPusat && jarakM(dekorPusat, [c.lng, c.lat]) < DEKOR_3D.geserUlangM) {
+    l.sampelUlang()
+    return
+  }
+  batalDekor?.()
+  batalDekor = setelahDiam(map, () => {
+    batalDekor = null
+    const k = map.getCenter()
+    dekorPusat = [k.lng, k.lat]
+    l.isi(susunDekor(bahanDekor(map), dekorPusat, layarKecil() ? DEKOR_3D.faktorLayarKecil : 1))
+  })
 }
 
 /** Sel yang turun cepat tanpa jaringan air sebagai PNG (data URL), sejajar dengan grid laju. */
@@ -644,6 +721,7 @@ function pasang(map: PetaGL, s: Ringkas): void {
     )
   }
   if (satelitTampil(s)) map.setLayoutProperty(L_RELIEF, 'visibility', 'none')
+  warnaiAlam(map, s.tema)
   terapkanMedan(map, s.tigaD, gelap)
 
   if (s.grid && !map.getSource(SRC_GRID)) {
@@ -712,6 +790,8 @@ function pasang(map: PetaGL, s: Ringkas): void {
       simbolPertama,
     )
   }
+  // hiasan 3D tepat di bawah bangunan: bangunan tembus pandang (saat simulasi) tetap menampakkan pohon di baliknya
+  if (lapisDekor && !map.getLayer(L_DEKOR) && map.getSource(SRC_DASAR)) map.addLayer(lapisDekor, map.getLayer(L_BANGUNAN) ? L_BANGUNAN : simbolPertama)
   // Simulasi turun tanah (lihat lib/tema3d.ts): DEM simulasi untuk terrain, salinannya untuk bayangan lereng
   // (MapLibre menyarankan sumber terpisah), dan garis lingkaran batas. Kosong sampai efek simulasi mengisi.
   pasangProtokolSim()
@@ -908,6 +988,32 @@ function terapkanMedan(map: PetaGL, tigaD: boolean, gelap: boolean): void {
   }
 }
 
+/** Ruang terbuka hijau dan perairan peta dasar diberi warna alam (WARNA_ALAM): air bawaan diwarnai biru,
+ *  RTH digambar ulang hijau di bawah citra satelit (jadi ikut tersembunyi saat citra tampil). */
+function warnaiAlam(map: PetaGL, tema: Tema): void {
+  for (const l of map.getStyle().layers ?? []) {
+    if (!('source-layer' in l) || l.source !== SRC_DASAR) continue
+    if (l['source-layer'] === 'water' && l.type === 'fill') map.setPaintProperty(l.id, 'fill-color', WARNA_ALAM.air[tema])
+    if (l['source-layer'] === 'waterway' && l.type === 'line') map.setPaintProperty(l.id, 'line-color', WARNA_ALAM.air[tema])
+  }
+  if (!map.getSource(SRC_DASAR)) return
+  const dibawah = map.getLayer(L_SATELIT) ? L_SATELIT : undefined
+  const lapis: [string, string, string[], string, number][] = [
+    [L_RTH_LAHAN, 'landuse', [...WARNA_ALAM.kelasGunaLahan], WARNA_ALAM.rth[tema], 0.9],
+    [L_RTH_TAMAN, 'park', [], WARNA_ALAM.rth[tema], 0.9],
+    [L_RTH_RUMPUT, 'landcover', [...WARNA_ALAM.kelasRumput], WARNA_ALAM.rth[tema], 0.8],
+    [L_RTH_HUTAN, 'landcover', [...WARNA_ALAM.kelasHutan], WARNA_ALAM.hutan[tema], 0.9],
+  ]
+  for (const [id, sumber, kelas, warna, opasitas] of lapis) {
+    if (map.getLayer(id)) {
+      map.setPaintProperty(id, 'fill-color', warna)
+      continue
+    }
+    const filter: FilterSpecification | undefined = kelas.length ? ['in', ['get', 'class'], ['literal', kelas]] : undefined
+    map.addLayer({ id, type: 'fill', source: SRC_DASAR, 'source-layer': sumber, ...(filter ? { filter } : {}), paint: { 'fill-color': warna, 'fill-opacity': opasitas } }, dibawah)
+  }
+}
+
 /** Selaraskan lapis piksel dengan state: gambar ulang, pasang, atau cabut bila dataset tanpa grid. */
 function terapkanGrid(map: PetaGL, s: Ringkas): void {
   const src = map.getSource(SRC_GRID) as ImageSource | undefined
@@ -988,6 +1094,21 @@ export default function MapView({ aktif }: { aktif: boolean }) {
     })
     // kait debug, hanya saat pengembangan
     if (import.meta.env.DEV) (window as unknown as { __peta?: PetaGL }).__peta = map
+
+    // hiasan 3D: satu lapis untuk peta ini (dipasang di pasang(), juga setelah gaya peta diganti)
+    lapisDekor = new LapisDekor({
+      tinggiMentah: (lng, lat) => tinggiMentah(map, lng, lat),
+      gelap: () => useApp.getState().tema === 'dark',
+      bergerak: () => !kurangGerak(),
+    })
+    dekorPusat = null
+    map.on('moveend', () => aturDekor(map))
+    // DEM nyata termuat bertahap: tinggi pohon dan lampu dibaca ulang
+    map.on('sourcedata', (e) => {
+      if (e.sourceId !== SRC_DEM_3D || !e.tile) return
+      window.clearTimeout(pewaktuSampel)
+      pewaktuSampel = window.setTimeout(() => lapisDekor?.sampelUlang(), 400)
+    })
 
     const pakaiCadangan = () => {
       if (gayaDimuat || modeCadangan.current) return
@@ -1144,7 +1265,11 @@ export default function MapView({ aktif }: { aktif: boolean }) {
       labelKel.current?.remove()
       labelKel.current = null
       popup.remove()
+      batalDekor?.()
+      batalDekor = null
+      window.clearTimeout(pewaktuSampel)
       map.remove()
+      lapisDekor = null
       peta.current = null
     }
   }, [])
@@ -1209,6 +1334,12 @@ export default function MapView({ aktif }: { aktif: boolean }) {
     // memilih lokasi menyalakan 3D bersamaan dengan terbang ke titik: kamera terbang itu yang berlaku
     map.easeTo({ pitch: tigaD ? MAP.pitch : 0, duration: 600 })
   }, [tigaD, gayaKe])
+
+  // ---------- hiasan 3D: pohon, lampu jalan, mobil (tampilan 3D, bukan saat mengukur) ----------
+  useEffect(() => {
+    const map = peta.current
+    if (map) aturDekor(map)
+  }, [tigaD, mengukur, gayaKe])
 
   // ---------- citra satelit (dinyalakan pengguna, atau selama mengukur rumah) ----------
   useEffect(() => {

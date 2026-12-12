@@ -105,6 +105,67 @@ export const SIMULASI_TANAH = {
   jedaMs: 400,
   turunMs: 4200,
 } as const
+/** Warna alam di peta dasar, mirip peta ponsel: ruang terbuka hijau (taman, hutan kota, rumput, makam,
+ *  lapangan) hijau dan laut/sungai biru. Kelas mengikuti OpenMapTiles. Digambar di bawah relief, citra satelit,
+ *  dan piksel data, jadi warna data tetap di atasnya. */
+export const WARNA_ALAM = {
+  rth: { light: '#b3df98', dark: '#1f4029' } as Record<Tema, string>,
+  hutan: { light: '#98cf7b', dark: '#1a3822' } as Record<Tema, string>,
+  air: { light: '#8fc3ee', dark: '#163355' } as Record<Tema, string>,
+  /** kelas yang diwarnai hijau, per lapis sumber OpenMapTiles */
+  kelasHutan: ['wood', 'forest'],
+  kelasRumput: ['grass'],
+  kelasGunaLahan: ['park', 'cemetery', 'pitch', 'playground', 'stadium', 'garden', 'recreation_ground'],
+} as const
+
+/** Hiasan 3D di sekitar pusat peta saat tampilan 3D: pohon, lampu jalan, dan mobil yang berjalan di jalan peta
+ *  dasar (OpenMapTiles). Hanya hiasan supaya tampilan hidup: bukan data, posisinya tidak menggambarkan pohon
+ *  atau lampu sebenarnya. Kelas jalan mengikuti OpenMapTiles (transportation.class). Ukuran dalam meter. */
+export const DEKOR_3D = {
+  /** hiasan disusun dalam lingkaran ini di sekitar pusat peta, disusun ulang bila pusat bergeser geserUlangM */
+  radiusM: 650,
+  geserUlangM: 220,
+  /** mulai tampil (memudar masuk) dari zoomMin, penuh di zoomPenuh */
+  zoomMin: 14.6,
+  zoomPenuh: 15.3,
+  /** jumlah hiasan dikali faktor ini di layar kecil (ponsel) supaya ringan */
+  faktorLayarKecil: 0.55,
+  /** lebar badan jalan per kelas: pohon dan lampu diletakkan di luar badan jalan */
+  lebarJalanM: { motorway: 10, trunk: 9, primary: 8, secondary: 7, tertiary: 6, minor: 4.5, service: 3.5, track: 3, path: 1.5, rail: 4 } as Record<string, number>,
+  pohon: {
+    /** jarak antarpohon di tepi jalan dan peluang ada pohon di tiap tempat */
+    jarakM: { trunk: 13, primary: 13, secondary: 14, tertiary: 15, minor: 17, service: 22 } as Record<string, number>,
+    peluang: { trunk: 0.8, primary: 0.8, secondary: 0.75, tertiary: 0.7, minor: 0.42, service: 0.18 } as Record<string, number>,
+    /** jarak pohon dari tepi badan jalan */
+    tepiM: 1.8,
+    /** sebaran di lahan hijau (landcover/landuse/park): jarak kisi dan peluang */
+    hijauJarakM: { wood: 8, forest: 8, grass: 13, cemetery: 10, park: 11, garden: 11 } as Record<string, number>,
+    hijauPeluang: { wood: 0.75, forest: 0.75, grass: 0.32, cemetery: 0.45, park: 0.55, garden: 0.5 } as Record<string, number>,
+    tinggiM: [5, 11] as const,
+    lebarM: [3.4, 6.4] as const,
+    /** bagian pohon berbentuk kerucut (cemara) */
+    cemara: 0.16,
+    maks: 2600,
+  },
+  lampu: {
+    jarakM: { trunk: 30, primary: 30, secondary: 34, tertiary: 38, minor: 46 } as Record<string, number>,
+    peluang: { trunk: 1, primary: 1, secondary: 1, tertiary: 0.9, minor: 0.5 } as Record<string, number>,
+    tepiM: 0.6,
+    maks: 650,
+    /** tiang lampu digambar sedikit lebih besar dari ukuran nyata supaya terbaca */
+    skalaTampil: 1.3,
+  },
+  mobil: {
+    /** satu mobil tiap sekian meter jalan per kelas */
+    meterPerMobil: { motorway: 70, trunk: 80, primary: 95, secondary: 120, tertiary: 150, minor: 380 } as Record<string, number>,
+    /** kecepatan (m/detik) dan jarak lajur dari as jalan (lajur kiri, lalu lintas Indonesia) */
+    lajuMps: { motorway: 17, trunk: 14, primary: 12, secondary: 10, tertiary: 8.5, minor: 6 } as Record<string, number>,
+    lajurM: { motorway: 3, trunk: 2.6, primary: 2.2, secondary: 1.9, tertiary: 1.6, minor: 1.1 } as Record<string, number>,
+    maks: 90,
+    /** mobil digambar sedikit lebih besar dari ukuran nyata (4,3 m) supaya terbaca di zoom terdekat */
+    skalaTampil: 1.4,
+  },
+} as const
 /** Citra satelit (Esri World Imagery). Atribusi wajib tampil. Untuk layanan produksi berskala besar,
  *  pakai kunci ArcGIS atau penyedia citra berlisensi. */
 export const SATELIT = {
