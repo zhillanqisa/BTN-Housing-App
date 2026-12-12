@@ -313,6 +313,29 @@
   text-transform: uppercase;
   opacity: 0.6;
 }
+/* Dua baris: nama kelurahan, lalu kisaran turun di titik selama tenor */
+.pa-label-kel:has(.pa-label-turun) {
+  border-radius: 16px;
+  padding: 7px 13px 7px 10px;
+}
+.pa-label-teks {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.pa-label-baris {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+.pa-label-turun {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffc58f;
+  font-variant-numeric: tabular-nums;
+}
 @keyframes pa-label-in {
   from {
     opacity: 0;

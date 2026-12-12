@@ -55,6 +55,10 @@ export interface AppState {
   tema: Tema
   modePeta: ModePeta
   tigaD: boolean
+  /** Citra satelit sebagai peta dasar. Saat mengukur rumah, citra selalu tampil. */
+  satelit: boolean
+  /** Naik setiap tombol "Putar ulang simulasi" ditekan: simulasi turun tanah di peta diputar dari awal. */
+  ulangSimulasi: number
   /** Lapis konteks yang sudah termuat (pola ruang, geologi). Tidak bergantung pada dataset laju. */
   konteks: Partial<Record<JenisLapis, LapisKonteks>>
   /** Lapis konteks yang ditampilkan di peta. null = hanya laju. */
@@ -94,6 +98,8 @@ export interface AppState {
   setTema: (t: Tema) => void
   setModePeta: (m: ModePeta) => void
   setTigaD: (v: boolean) => void
+  setSatelit: (v: boolean) => void
+  putarSimulasi: () => void
   setLapisKonteks: (l: JenisLapis | null) => void
   setTinggiPeninggian: (cm: number) => void
   setLuasLantai: (m2: number) => void
@@ -139,8 +145,10 @@ export const useApp = create<AppState>()((set, get) => ({
   banding: [],
   tema: temaAwal(),
   modePeta: 'laju',
-  // peta dibuka tegak dari atas; tampilan miring (3D) lewat tombol 3D
+  // peta dibuka tegak dari atas; memilih lokasi langsung memiringkan peta (3D). Tombol 3D/2D tetap bisa dipakai.
   tigaD: false,
+  satelit: false,
+  ulangSimulasi: 0,
   konteks: {},
   lapisKonteks: null,
   wilayah: WILAYAH_AWAL,
@@ -234,7 +242,8 @@ export const useApp = create<AppState>()((set, get) => ({
     // tanpa grid, angka yang tampil adalah rata-rata kelurahan: beri nama kelurahannya
     const bawaan = !grid && k ? `Kelurahan ${k.nama}` : LABEL_TITIK
     // bentuk rumah hasil ukur milik lokasi lama: dilepas, luasnya tetap sebagai isian
-    set({ selection: { lngLat, kawasanId: k?.id ?? null, label: label?.trim() || bawaan, asal }, ukur: null, bentukRumah: null })
+    // lokasi dipilih: peta langsung miring 3D supaya simulasi turun tanah di sekitarnya terlihat
+    set({ selection: { lngLat, kawasanId: k?.id ?? null, label: label?.trim() || bawaan, asal }, ukur: null, bentukRumah: null, tigaD: true })
     if (airOtomatis(grid)) get().setLapisAir(true)
   },
 
@@ -243,11 +252,12 @@ export const useApp = create<AppState>()((set, get) => ({
     if (!k) return
     // dengan grid, yang dibaca adalah blok piksel di pusat kelurahan, bukan rata-rata kelurahan
     const label = get().grid ? `Pusat Kelurahan ${k.nama}` : `Kelurahan ${k.nama}`
-    set({ selection: { lngLat: k.pusat, kawasanId: k.id, label, asal }, ukur: null, bentukRumah: null })
+    set({ selection: { lngLat: k.pusat, kawasanId: k.id, label, asal }, ukur: null, bentukRumah: null, tigaD: true })
     if (airOtomatis(get().grid)) get().setLapisAir(true)
   },
 
-  tutupLaporan: () => set({ selection: null, ukur: null, bentukRumah: null }),
+  // laporan ditutup: peta kembali ke tampilan awal, tegak dari atas
+  tutupLaporan: () => set({ selection: null, ukur: null, bentukRumah: null, tigaD: false }),
   setTenor: (tenor) => set({ tenor }),
   setThresholds: (t) => set({ thresholds: rapikanAmbang(t) }),
   resetThresholds: () => set({ thresholds: DEFAULT_THRESHOLDS }),
@@ -277,6 +287,8 @@ export const useApp = create<AppState>()((set, get) => ({
   },
   setModePeta: (modePeta) => set({ modePeta }),
   setTigaD: (tigaD) => set({ tigaD }),
+  setSatelit: (satelit) => set({ satelit }),
+  putarSimulasi: () => set((s) => ({ ulangSimulasi: s.ulangSimulasi + 1 })),
   setLapisKonteks: (lapisKonteks) => set({ lapisKonteks }),
   setTinggiPeninggian: (cm) => {
     if (!Number.isFinite(cm)) return

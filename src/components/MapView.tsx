@@ -2,11 +2,11 @@
 // Bila dataset punya grid: laju/kategori tampil per piksel (sekitar 80 m) dan titik terpilih
 // disorot sebagai blok piksel. Tanpa grid (mis. data unggahan): koroplet per kelurahan.
 import { useEffect, useRef, useState } from 'react'
-import { Map as PetaGL, Marker, Popup, setWorkerUrl, type GeoJSONSource, type ImageSource, type MapLayerMouseEvent, type PaddingOptions } from 'maplibre-gl'
+import { Map as PetaGL, Marker, Popup, addProtocol, setWorkerUrl, type GeoJSONSource, type ImageSource, type MapLayerMouseEvent, type PaddingOptions } from 'maplibre-gl'
 import type { ExpressionSpecification, GeoJSONSourceSpecification, StyleSpecification } from '@maplibre/maplibre-gl-style-spec'
 // MapLibre v6 memuat worker dari file terpisah; Vite membundelnya lewat ?worker&url.
 import urlPekerja from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
-import { LABEL_KATEGORI, LAJU_BINS, MAP, RAMP, UKUR_ZOOM, UKUR_ZOOM_MAKS, WARNA_AIR, WARNA_KATEGORI } from '../lib/config'
+import { KAMERA_PILIH, LABEL_KATEGORI, LAJU_BINS, MAP, RAMP, SATELIT, UKUR_ZOOM, UKUR_ZOOM_MAKS, WARNA_AIR, WARNA_KATEGORI } from '../lib/config'
 import { geojsonPeta } from '../lib/data'
 import { fmt } from '../lib/format'
 import { mergeBBox, polygonsOf } from '../lib/geo'
@@ -14,11 +14,13 @@ import { batasBlok, lukisGrid, nilaiDi, type Grid, type RGBA } from '../lib/grid
 import { geojsonAir, lukisTanpaAir, type RuasAir } from '../lib/jaringan'
 import { JENIS_LAPIS, konteksDi, LABEL_LAPIS, lapisBahaya, type JenisLapis, type LapisKonteks } from '../lib/konteks'
 import { geserAtasPx, layarKecil, PECAHAN_SEDANG } from '../lib/layar'
-import { binLaju, klasifikasi } from '../lib/risk'
+import { bacaLokasi } from '../lib/lokasi'
+import { binLaju, hitungProyeksi, klasifikasi, teksProyeksi } from '../lib/risk'
 import { jembatanPeta, kawasanById, useApp } from '../lib/store'
+import { faseSimulasi, gambarKedalaman, isiUbinTerrarium, konturTurun, lingkaranSim, susunMedan, type MedanTurun } from '../lib/tema3d'
 import { cincinBangunan } from '../lib/ukur'
 import { wilayahById, wilayahDiTitik } from '../lib/wilayah'
-import type { BBox, Kawasan, ModePeta, Position, Tema, Thresholds } from '../lib/types'
+import type { BBox, Kawasan, ModePeta, Position, Tema, Tenor, Thresholds } from '../lib/types'
 import { Notice } from '../ui/primitives'
 import PanelUkur from './UkurLuas'
 
@@ -55,7 +57,7 @@ const SRC_DEM = 'pa-dem'
 const SRC_DEM_3D = 'pa-dem-3d'
 const L_RELIEF = 'pa-relief'
 const EKSAGERASI_3D = 1.6
-const OPASITAS_GRID = { biasa: { light: 0.76, dark: 0.82 }, konteks: { light: 0.3, dark: 0.34 }, ukur: { light: 0.14, dark: 0.18 } }
+const OPASITAS_GRID = { biasa: { light: 0.76, dark: 0.82 }, satelit: { light: 0.56, dark: 0.6 }, sim: { light: 0.42, dark: 0.48 }, konteks: { light: 0.3, dark: 0.34 }, ukur: { light: 0.14, dark: 0.18 } }
 // Jaringan air minum menurut RDTR (A3): garis pipa dan sel yang turun cepat tanpa jaringan dalam jangkauan
 const SRC_AIR_GARIS = 'pa-air-garis'
 const L_AIR_SELUBUNG = 'pa-air-selubung'
@@ -67,6 +69,34 @@ const SRC_UKUR = 'pa-ukur'
 const L_UKUR_ISI = 'pa-ukur-isi'
 const L_UKUR_GARIS = 'pa-ukur-garis'
 const L_UKUR_TITIK = 'pa-ukur-titik'
+// Citra satelit: di atas isian peta dasar, di bawah semua lapis kita dan jalan/label peta dasar
+const SRC_SATELIT = 'pa-satelit'
+const L_SATELIT = 'pa-satelit'
+// Simulasi turun tanah di sekitar titik terpilih: DEM buatan (permukaan mulus yang turun) sebagai terrain,
+// bayangan lereng cekungan, dan garis batas lingkaran simulasi. Ubin DEM dibuat di peramban lewat protokol.
+const PROTOKOL_SIM = 'subten-sim'
+const SRC_SIM_DEM = 'pa-sim-dem'
+const SRC_SIM_BAYANG = 'pa-sim-bayang'
+const L_SIM_BAYANG = 'pa-sim-bayang'
+const SRC_SIM_CINCIN = 'pa-sim-cincin'
+const L_SIM_CINCIN = 'pa-sim-cincin'
+/** bayangan kedalaman: makin dalam turunnya, makin gelap tanahnya */
+const SRC_SIM_GELAP = 'pa-sim-gelap'
+const L_SIM_GELAP = 'pa-sim-gelap'
+/** garis kontur turun (cm nyata) dan labelnya */
+const SRC_SIM_KONTUR = 'pa-sim-kontur'
+const L_SIM_KONTUR = 'pa-sim-kontur'
+const L_SIM_KONTUR_LABEL = 'pa-sim-kontur-label'
+const L_SIM_CINCIN_TEPI = 'pa-sim-cincin-tepi'
+const L_SIM_KONTUR_TEPI = 'pa-sim-kontur-tepi'
+const L_SIM_SEMUA = [L_SIM_GELAP, L_SIM_BAYANG, L_SIM_CINCIN_TEPI, L_SIM_CINCIN, L_SIM_KONTUR_TEPI, L_SIM_KONTUR, L_SIM_KONTUR_LABEL]
+const PNG_KOSONG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+/** kekuatan bayangan lereng cekungan di akhir tenor */
+const BAYANG_SIM = 1
+/** opasitas bangunan 3D: biasa, dan selama simulasi (tembus pandang supaya bentuk tanah terlihat) */
+const OPASITAS_BANGUNAN = { light: 0.8, dark: 0.82, sim: 0.45 }
+/** sumber vektor peta dasar OpenFreeMap (lapis bangunan) */
+const SRC_DASAR = 'openmaptiles'
 
 const ekspr = (e: unknown) => e as ExpressionSpecification
 const KOSONG = { type: 'FeatureCollection' as const, features: [] }
@@ -210,6 +240,7 @@ interface Ringkas {
   modePeta: ModePeta
   thresholds: Thresholds
   tigaD: boolean
+  satelit: boolean
   konteks: Partial<Record<JenisLapis, LapisKonteks>>
   lapisKonteks: JenisLapis | null
   lapisAir: boolean
@@ -219,8 +250,179 @@ interface Ringkas {
 
 /** Lapis air tampil hanya bila dinyalakan dan grid wilayah punya data jaringan. */
 const airTampil = (s: Ringkas) => s.lapisAir && !!s.grid?.air
+/** Citra satelit tampil bila dinyalakan, dan selalu saat mengukur rumah (atap terlihat jelas). */
+const satelitTampil = (s: Ringkas) => s.satelit || !!s.ukur
 // saat mengukur rumah, piksel dibuat sangat tipis supaya bentuk bangunan peta dasar terlihat
-const opasitasGrid = (s: Ringkas) => OPASITAS_GRID[s.ukur ? 'ukur' : s.lapisKonteks || airTampil(s) ? 'konteks' : 'biasa'][s.tema]
+const opasitasGrid = (s: Ringkas) =>
+  OPASITAS_GRID[s.ukur ? 'ukur' : s.lapisKonteks || airTampil(s) ? 'konteks' : simAktif ? 'sim' : satelitTampil(s) ? 'satelit' : 'biasa'][s.tema]
+
+/** Citra satelit dan relief: relief bayangan disembunyikan di atas citra (citra sudah berbayang). */
+function terapkanSatelit(map: PetaGL, s: Ringkas): void {
+  const tampil = satelitTampil(s)
+  if (map.getLayer(L_SATELIT)) map.setLayoutProperty(L_SATELIT, 'visibility', tampil ? 'visible' : 'none')
+  if (map.getLayer(L_RELIEF)) map.setLayoutProperty(L_RELIEF, 'visibility', tampil ? 'none' : 'visible')
+  if (map.getLayer(L_GRID)) map.setPaintProperty(L_GRID, 'raster-opacity', opasitasGrid(s))
+}
+
+const kurangGerak = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+
+/** Jalankan fn setelah kamera berhenti dan ubin termuat. Diperiksa berkala, tidak bergantung pada satu event
+ *  "idle" (bisa terlewat saat peta baru dimuat). Harus diam dua pemeriksaan berturut-turut: tepat setelah
+ *  kamera berhenti, ubin tampilan akhir belum diminta. Paling lama menunggu 6 detik setelah kamera diam. */
+function setelahDiam(map: PetaGL, fn: () => void): () => void {
+  let batal = false
+  let pewaktu = 0
+  let diamBeruntun = 0
+  let diamSejak = 0
+  const cek = () => {
+    if (batal) return
+    const kini = performance.now()
+    if (map.isMoving()) {
+      diamBeruntun = 0
+      diamSejak = 0
+    } else {
+      if (!diamSejak) diamSejak = kini
+      diamBeruntun = map.areTilesLoaded() ? diamBeruntun + 1 : 0
+      if (diamBeruntun >= 2 || kini - diamSejak > 6000) {
+        fn()
+        return
+      }
+    }
+    pewaktu = window.setTimeout(cek, 120)
+  }
+  pewaktu = window.setTimeout(cek, 120)
+  return () => {
+    batal = true
+    window.clearTimeout(pewaktu)
+  }
+}
+
+/** Simulasi turun tanah sedang tampil di peta (terrain memakai DEM simulasi). */
+let simAktif = false
+/** Medan yang sedang dilayani protokol ubin; kunci berganti tiap simulasi baru supaya ubin lama tidak terpakai. */
+let medanKini: { kunci: string; medan: MedanTurun } | null = null
+let nomorSim = 0
+let protokolTerpasang = false
+let konturF = -1
+
+/** Daftarkan protokol ubin DEM simulasi (sekali): subten-sim://kunci/z/x/y -> ubin terrarium 256 px. */
+function pasangProtokolSim(): void {
+  if (protokolTerpasang) return
+  protokolTerpasang = true
+  addProtocol(PROTOKOL_SIM, async (params) => {
+    const m = /^subten-sim:\/\/([^/]+)\/(\d+)\/(\d+)\/(\d+)/.exec(params.url)
+    if (!m) throw new Error('alamat ubin simulasi tidak sah')
+    const medan = medanKini && medanKini.kunci === m[1] ? medanKini.medan : null
+    const px = isiUbinTerrarium(medan, Number(m[2]), Number(m[3]), Number(m[4]))
+    return { data: await createImageBitmap(new ImageData(px, 256, 256), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }) }
+  })
+}
+
+/** Atur seberapa jauh tanah sudah turun (0 = hari ini, 1 = akhir tenor) lewat exaggeration terrain, tanpa
+ *  membuat ulang terrain (setTerrain membuat ulang terrain dan seluruh teksturnya, terlalu berat per frame).
+ *  Bidang internal MapLibre ini dibaca ulang tiap frame oleh shader dan oleh sampler elevasi. */
+function aturTurun(map: PetaGL, f: number): void {
+  const t = (map as unknown as { terrain?: { exaggeration: number; coverage?: { exaggeration: number } } | null }).terrain
+  if (t) {
+    const e = Math.max(0.0001, f)
+    t.exaggeration = e
+    if (t.coverage) t.coverage.exaggeration = e
+  }
+  if (map.getLayer(L_SIM_BAYANG)) map.setPaintProperty(L_SIM_BAYANG, 'hillshade-exaggeration', BAYANG_SIM * f)
+  if (map.getLayer(L_SIM_GELAP)) map.setPaintProperty(L_SIM_GELAP, 'raster-opacity', f)
+  // kontur dihitung ulang tiap kemajuan 3% saja: cukup halus, tanpa membebani sumber geojson tiap frame
+  if (medanKini && (f >= 1 || f <= 0 || Math.abs(f - konturF) >= 0.03)) {
+    konturF = f
+    ;(map.getSource(SRC_SIM_KONTUR) as GeoJSONSource | undefined)?.setData({
+      type: 'FeatureCollection',
+      features: konturTurun(medanKini.medan, f).map((k) => ({
+        type: 'Feature' as const,
+        properties: { cm: k.cm },
+        geometry: { type: 'MultiLineString' as const, coordinates: k.garis },
+      })),
+    })
+  }
+  map.triggerRepaint()
+}
+
+/** Jalankan animasi: jeda, lalu permukaan turun mulus dari tahun 0 sampai tenor. */
+function jalankanSimulasi(map: PetaGL, padaF: (f: number) => void): () => void {
+  const mulai = performance.now()
+  let bingkai = 0
+  const langkah = (kini: number) => {
+    if (!simAktif) return
+    const { f, selesai } = faseSimulasi(kini - mulai)
+    aturTurun(map, f)
+    padaF(f)
+    if (!selesai) bingkai = requestAnimationFrame(langkah)
+  }
+  bingkai = requestAnimationFrame(langkah)
+  return () => cancelAnimationFrame(bingkai)
+}
+
+/** Bangunan peta dasar: 3D putih di tampilan 3D (berdiri di atas terrain, jadi ikut turun saat simulasi),
+ *  tapak 2D di tampilan datar. */
+function aturBangunanDasar(map: PetaGL, tigaD: boolean): void {
+  const tiga = tigaD && !!map.getLayer(L_BANGUNAN)
+  if (map.getLayer(L_BANGUNAN)) map.setLayoutProperty(L_BANGUNAN, 'visibility', tiga ? 'visible' : 'none')
+  if (map.getLayer('building')) map.setLayoutProperty('building', 'visibility', tiga ? 'none' : 'visible')
+}
+
+/** Pasang medan simulasi baru: ubin DEM berkunci baru, garis lingkaran, bayangan, dan terrain simulasi. */
+function pasangSimulasi(map: PetaGL, medan: MedanTurun): void {
+  nomorSim += 1
+  medanKini = { kunci: String(nomorSim), medan }
+  const url = `${PROTOKOL_SIM}://${medanKini.kunci}/{z}/{x}/{y}`
+  for (const id of [SRC_SIM_DEM, SRC_SIM_BAYANG]) (map.getSource(id) as unknown as { setTiles?: (t: string[]) => void } | undefined)?.setTiles?.([url])
+  ;(map.getSource(SRC_SIM_CINCIN) as GeoJSONSource | undefined)?.setData({
+    type: 'Feature',
+    properties: {},
+    geometry: { type: 'LineString', coordinates: lingkaranSim(medan.pusat, medan.radiusM) },
+  })
+  const gelap = useApp.getState().tema === 'dark'
+  const n = medan.n
+  const kanvas = document.createElement('canvas')
+  kanvas.width = n
+  kanvas.height = n
+  kanvas.getContext('2d')!.putImageData(new ImageData(gambarKedalaman(medan, gelap ? [0, 0, 0] : [43, 26, 14], gelap ? 0.62 : 0.55), n, n), 0, 0)
+  const [b, sl, t, u] = medan.bbox
+  ;(map.getSource(SRC_SIM_GELAP) as ImageSource | undefined)?.updateImage({
+    url: kanvas.toDataURL('image/png'),
+    coordinates: [[b, u], [t, u], [t, sl], [b, sl]],
+  })
+  konturF = -1
+  // tepat di atas piksel grid (grid bisa terpasang belakangan dan menutupi bayangan)
+  if (map.getLayer(L_ISI)) for (const l of [L_SIM_GELAP, L_SIM_BAYANG]) if (map.getLayer(l)) map.moveLayer(l, L_ISI)
+  for (const l of L_SIM_SEMUA) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', 'visible')
+  simAktif = true
+  aturTampilanSim(map)
+  // kamera tidak ikut turun bersama tanah di tengah layar: yang turun tanahnya, bukan pandangan
+  map.setCenterClampedToGround(false)
+  if (map.getTerrain()?.source !== SRC_SIM_DEM) map.setTerrain({ source: SRC_SIM_DEM, exaggeration: 1 })
+}
+
+/** Lepas simulasi: terrain kembali ke DEM nyata (3D) atau datar (2D). */
+function lepasSimulasi(map: PetaGL, tigaD: boolean): void {
+  if (!simAktif) return
+  simAktif = false
+  medanKini = null
+  for (const l of L_SIM_SEMUA) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', 'none')
+  for (const id of [SRC_SIM_CINCIN, SRC_SIM_KONTUR]) (map.getSource(id) as GeoJSONSource | undefined)?.setData(KOSONG)
+  map.setCenterClampedToGround(true)
+  aturTampilanSim(map)
+  terapkanMedan(map, tigaD, useApp.getState().tema === 'dark')
+}
+
+/** Selama simulasi: warna piksel dihaluskan dan ditipiskan, bangunan tembus pandang, supaya bentuk permukaan
+ *  tanah yang turun terbaca. Di luar simulasi kembali ke piksel tegas dan bangunan biasa. */
+function aturTampilanSim(map: PetaGL): void {
+  const s = useApp.getState()
+  if (map.getLayer(L_GRID)) {
+    map.setPaintProperty(L_GRID, 'raster-resampling', simAktif ? 'linear' : 'nearest')
+    map.setPaintProperty(L_GRID, 'raster-opacity', opasitasGrid(s))
+  }
+  if (map.getLayer(L_BANGUNAN)) map.setPaintProperty(L_BANGUNAN, 'fill-extrusion-opacity', simAktif ? OPASITAS_BANGUNAN.sim : OPASITAS_BANGUNAN[s.tema])
+}
 
 /** Sel yang turun cepat tanpa jaringan air sebagai PNG (data URL), sejajar dengan grid laju. */
 function gambarTanpaAir(grid: Grid, ambang: number): string {
@@ -431,6 +633,17 @@ function pasang(map: PetaGL, s: Ringkas): void {
       bawah,
     )
   }
+  // citra satelit menutup isian peta dasar (air, guna lahan, bangunan datar); jalan dan label tetap di atasnya
+  if (!map.getSource(SRC_SATELIT)) {
+    map.addSource(SRC_SATELIT, { type: 'raster', tiles: [SATELIT.url], tileSize: 256, maxzoom: SATELIT.maxzoom, attribution: SATELIT.atribusi })
+  }
+  if (!map.getLayer(L_SATELIT)) {
+    map.addLayer(
+      { id: L_SATELIT, type: 'raster', source: SRC_SATELIT, layout: { visibility: satelitTampil(s) ? 'visible' : 'none' }, paint: { 'raster-fade-duration': 200 } },
+      L_RELIEF,
+    )
+  }
+  if (satelitTampil(s)) map.setLayoutProperty(L_RELIEF, 'visibility', 'none')
   terapkanMedan(map, s.tigaD, gelap)
 
   if (s.grid && !map.getSource(SRC_GRID)) {
@@ -479,12 +692,12 @@ function pasang(map: PetaGL, s: Ringkas): void {
   const tanpaPilihan = ['==', ['get', 'id'], '__tidak_ada__'] as ['==', ['get', string], string]
   const luar = gelap ? '#070c16' : '#0f1d33'
   // Bangunan 3D dari tile vektor peta dasar (OpenMapTiles: layer "building", atribut render_height).
-  if (map.getSource('openmaptiles') && !map.getLayer(L_BANGUNAN)) {
+  if (map.getSource(SRC_DASAR) && !map.getLayer(L_BANGUNAN)) {
     map.addLayer(
       {
         id: L_BANGUNAN,
         type: 'fill-extrusion',
-        source: 'openmaptiles',
+        source: SRC_DASAR,
         'source-layer': 'building',
         minzoom: 13,
         filter: ['!=', ['get', 'hide_3d'], true],
@@ -493,13 +706,126 @@ function pasang(map: PetaGL, s: Ringkas): void {
           'fill-extrusion-color': gelap ? '#243149' : '#ffffff',
           'fill-extrusion-height': ekspr(['interpolate', ['linear'], ['zoom'], 13, 0, 14.2, ['coalesce', ['get', 'render_height'], 5]]),
           'fill-extrusion-base': ekspr(['coalesce', ['get', 'render_min_height'], 0]),
-          'fill-extrusion-opacity': gelap ? 0.82 : 0.8,
+          'fill-extrusion-opacity': simAktif ? OPASITAS_BANGUNAN.sim : OPASITAS_BANGUNAN[gelap ? 'dark' : 'light'],
         },
       },
       simbolPertama,
     )
   }
-  if (map.getLayer('building')) map.setLayoutProperty('building', 'visibility', s.tigaD && map.getLayer(L_BANGUNAN) ? 'none' : 'visible')
+  // Simulasi turun tanah (lihat lib/tema3d.ts): DEM simulasi untuk terrain, salinannya untuk bayangan lereng
+  // (MapLibre menyarankan sumber terpisah), dan garis lingkaran batas. Kosong sampai efek simulasi mengisi.
+  pasangProtokolSim()
+  if (!map.getSource(SRC_SIM_DEM)) {
+    // gaya baru (mis. ganti tema): simulasi dipasang ulang oleh efeknya
+    simAktif = false
+    medanKini = null
+    for (const id of [SRC_SIM_DEM, SRC_SIM_BAYANG])
+      if (!map.getSource(id)) map.addSource(id, { type: 'raster-dem', tiles: [`${PROTOKOL_SIM}://0/{z}/{x}/{y}`], tileSize: 256, maxzoom: 15, encoding: 'terrarium' })
+  }
+  if (!map.getSource(SRC_SIM_GELAP))
+    map.addSource(SRC_SIM_GELAP, { type: 'image', url: PNG_KOSONG, coordinates: [[0, 0.001], [0.001, 0.001], [0.001, 0], [0, 0]] })
+  if (!map.getLayer(L_SIM_GELAP)) {
+    map.addLayer(
+      {
+        id: L_SIM_GELAP,
+        type: 'raster',
+        source: SRC_SIM_GELAP,
+        layout: { visibility: 'none' },
+        paint: { 'raster-opacity': 0, 'raster-resampling': 'linear', 'raster-fade-duration': 0 },
+      },
+      map.getLayer(L_ISI) ? L_ISI : simbolPertama,
+    )
+  }
+  if (!map.getLayer(L_SIM_BAYANG)) {
+    map.addLayer(
+      {
+        id: L_SIM_BAYANG,
+        type: 'hillshade',
+        source: SRC_SIM_BAYANG,
+        layout: { visibility: 'none' },
+        paint: {
+          'hillshade-exaggeration': 0,
+          'hillshade-illumination-anchor': 'map',
+          'hillshade-illumination-direction': 315,
+          'hillshade-shadow-color': gelap ? '#000000' : '#2b1d14',
+          'hillshade-highlight-color': '#ffffff',
+          'hillshade-accent-color': gelap ? '#000000' : '#2b1d14',
+        },
+      },
+      map.getLayer(L_ISI) ? L_ISI : simbolPertama,
+    )
+  }
+  if (!map.getSource(SRC_SIM_CINCIN)) map.addSource(SRC_SIM_CINCIN, { type: 'geojson', data: KOSONG })
+  if (!map.getLayer(L_SIM_CINCIN_TEPI)) {
+    map.addLayer(
+      {
+        id: L_SIM_CINCIN_TEPI,
+        type: 'line',
+        source: SRC_SIM_CINCIN,
+        layout: { visibility: 'none', 'line-join': 'round' },
+        paint: { 'line-color': '#101a2b', 'line-width': 5, 'line-opacity': 0.45, 'line-blur': 1 },
+      },
+      simbolPertama,
+    )
+  }
+  if (!map.getLayer(L_SIM_CINCIN)) {
+    map.addLayer(
+      {
+        id: L_SIM_CINCIN,
+        type: 'line',
+        source: SRC_SIM_CINCIN,
+        layout: { visibility: 'none', 'line-join': 'round' },
+        paint: { 'line-color': '#ffffff', 'line-width': 2.6, 'line-dasharray': [2, 1.4], 'line-opacity': 1 },
+      },
+      simbolPertama,
+    )
+  }
+  if (!map.getSource(SRC_SIM_KONTUR)) map.addSource(SRC_SIM_KONTUR, { type: 'geojson', data: KOSONG })
+  if (!map.getLayer(L_SIM_KONTUR_TEPI)) {
+    map.addLayer(
+      {
+        id: L_SIM_KONTUR_TEPI,
+        type: 'line',
+        source: SRC_SIM_KONTUR,
+        layout: { visibility: 'none', 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#2a1608', 'line-width': 5.5, 'line-opacity': 0.55, 'line-blur': 1 },
+      },
+      simbolPertama,
+    )
+  }
+  if (!map.getLayer(L_SIM_KONTUR)) {
+    map.addLayer(
+      {
+        id: L_SIM_KONTUR,
+        type: 'line',
+        source: SRC_SIM_KONTUR,
+        layout: { visibility: 'none', 'line-join': 'round', 'line-cap': 'round' },
+        // kuning terang: kontras dengan bangunan putih dan warna laju
+        paint: { 'line-color': '#ffd84d', 'line-width': 2.6, 'line-opacity': 1 },
+      },
+      simbolPertama,
+    )
+  }
+  if (!map.getLayer(L_SIM_KONTUR_LABEL)) {
+    // di atas label peta dasar: angka kontur selalu terbaca
+    map.addLayer({
+      id: L_SIM_KONTUR_LABEL,
+      type: 'symbol',
+      source: SRC_SIM_KONTUR,
+      layout: {
+        visibility: 'none',
+        'symbol-placement': 'line',
+        'symbol-spacing': 260,
+        'text-field': ['concat', ['to-string', ['get', 'cm']], ' cm'],
+        'text-font': ['Noto Sans Bold'],
+        'text-size': 12.5,
+        'text-max-angle': 35,
+        'text-keep-upright': true,
+      },
+      paint: { 'text-color': '#ffe27a', 'text-halo-color': '#2a1608', 'text-halo-width': 2 },
+    })
+  }
+  aturBangunanDasar(map, s.tigaD)
   // Batas kelurahan terpilih: cahaya lebar, garis gelap, lalu garis aksen. Setelah bangunan 3D supaya tidak tertutup.
   if (!map.getLayer(L_PILIH_HALO)) {
     map.addLayer(
@@ -565,8 +891,13 @@ function pasang(map: PetaGL, s: Ringkas): void {
 /** Medan dan langit untuk tampilan 3D. Di 2D medan dimatikan: peta datar lebih tajam dan ringan. */
 function terapkanMedan(map: PetaGL, tigaD: boolean, gelap: boolean): void {
   if (tigaD) {
-    if (!map.getSource(SRC_DEM_3D)) map.addSource(SRC_DEM_3D, { type: 'raster-dem', tiles: [DEM_URL], tileSize: 256, maxzoom: 14, encoding: 'terrarium' })
-    map.setTerrain({ source: SRC_DEM_3D, exaggeration: EKSAGERASI_3D })
+    if (simAktif && map.getSource(SRC_SIM_DEM)) {
+      // simulasi turun tanah: terrain = DEM simulasi (lihat pasangSimulasi)
+      if (map.getTerrain()?.source !== SRC_SIM_DEM) map.setTerrain({ source: SRC_SIM_DEM, exaggeration: 1 })
+    } else {
+      if (!map.getSource(SRC_DEM_3D)) map.addSource(SRC_DEM_3D, { type: 'raster-dem', tiles: [DEM_URL], tileSize: 256, maxzoom: 14, encoding: 'terrarium' })
+      map.setTerrain({ source: SRC_DEM_3D, exaggeration: EKSAGERASI_3D })
+    }
     map.setSky(
       gelap
         ? { 'sky-color': '#08101d', 'horizon-color': '#1d2f52', 'fog-color': '#0b1220', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.4 }
@@ -596,6 +927,8 @@ export default function MapView({ aktif }: { aktif: boolean }) {
   const peta = useRef<PetaGL | null>(null)
   const penanda = useRef<Marker | null>(null)
   const labelKel = useRef<Marker | null>(null)
+  // teks kisaran turun di label titik: diganti tahun berjalan selama simulasi
+  const labelTurun = useRef<{ el: HTMLSpanElement; akhir: string; laju: number; sigma: number } | null>(null)
   const temaTerpasang = useRef<Tema>(useApp.getState().tema)
   const modeCadangan = useRef(false)
   // wilayah yang terakhir dipaskan ke layar: peta dipaskan ulang saat pindah wilayah
@@ -611,6 +944,8 @@ export default function MapView({ aktif }: { aktif: boolean }) {
   const modePeta = useApp((s) => s.modePeta)
   const thresholds = useApp((s) => s.thresholds)
   const tigaD = useApp((s) => s.tigaD)
+  const satelit = useApp((s) => s.satelit)
+  const tenor = useApp((s) => s.tenor)
   const selection = useApp((s) => s.selection)
   const konteks = useApp((s) => s.konteks)
   const lapisKonteks = useApp((s) => s.lapisKonteks)
@@ -869,11 +1204,18 @@ export default function MapView({ aktif }: { aktif: boolean }) {
   useEffect(() => {
     const map = peta.current
     if (!map || !map.getLayer(L_ISI)) return
-    if (map.getLayer(L_BANGUNAN)) map.setLayoutProperty(L_BANGUNAN, 'visibility', tigaD ? 'visible' : 'none')
-    if (map.getLayer('building')) map.setLayoutProperty('building', 'visibility', tigaD && map.getLayer(L_BANGUNAN) ? 'none' : 'visible')
+    aturBangunanDasar(map, tigaD)
     terapkanMedan(map, tigaD, useApp.getState().tema === 'dark')
+    // memilih lokasi menyalakan 3D bersamaan dengan terbang ke titik: kamera terbang itu yang berlaku
     map.easeTo({ pitch: tigaD ? MAP.pitch : 0, duration: 600 })
   }, [tigaD, gayaKe])
+
+  // ---------- citra satelit (dinyalakan pengguna, atau selama mengukur rumah) ----------
+  useEffect(() => {
+    const map = peta.current
+    if (!map || !map.getLayer(L_ISI)) return
+    terapkanSatelit(map, useApp.getState())
+  }, [satelit, mengukur, lapisKonteks, lapisAir, gayaKe])
 
   // ---------- lapis konteks dan jaringan air ----------
   useEffect(() => {
@@ -936,6 +1278,7 @@ export default function MapView({ aktif }: { aktif: boolean }) {
 
     labelKel.current?.remove()
     labelKel.current = null
+    labelTurun.current = null
     if (kel) {
       // nama dari data: lewat textContent. Animasi ada di elemen dalam, karena MapLibre
       // memosisikan elemen luar lewat transform.
@@ -946,7 +1289,27 @@ export default function MapView({ aktif }: { aktif: boolean }) {
       kecil.textContent = 'Kel.'
       const nama = document.createElement('b')
       nama.textContent = kel.nama
-      isi.append(kecil, nama)
+      const baris = document.createElement('span')
+      baris.className = 'pa-label-baris'
+      baris.append(kecil, nama)
+      const teks = document.createElement('span')
+      teks.className = 'pa-label-teks'
+      teks.append(baris)
+      // kisaran turun di titik ini selama tenor terpilih (angka yang sama dengan laporan)
+      const baca = bacaLokasi(selection!.lngLat, useApp.getState().kawasan, grid)
+      if (baca) {
+        const turun = document.createElement('span')
+        turun.className = 'pa-label-turun'
+        const d = baca.data
+        turun.textContent =
+          d.memadai && d.laju != null
+            ? `Turun ${teksProyeksi(hitungProyeksi(d.laju, d.sigma ?? 0, tenor))} dalam ${tenor} th${baca.mode === 'kawasan' ? ' (rata-rata kel.)' : ''}`
+            : 'Data tidak memadai di titik ini'
+        teks.append(turun)
+        // simulasi menulis tahun berjalan di sini, lalu mengembalikan teks akhir
+        if (d.memadai && d.laju != null) labelTurun.current = { el: turun, akhir: turun.textContent, laju: d.laju, sigma: d.sigma ?? 0 }
+      }
+      isi.append(teks)
       el.append(isi)
       // di atas titik terpilih (bukan di tepi batas): selalu terlihat, juga saat peta miring 3D
       labelKel.current = new Marker({ element: el, anchor: 'bottom', offset: [0, -30] }).setLngLat(selection!.lngLat).addTo(map)
@@ -969,11 +1332,69 @@ export default function MapView({ aktif }: { aktif: boolean }) {
     if (terbangTerakhir.current !== kunci) {
       terbangTerakhir.current = kunci
       const pusat: Position = selection.lngLat
-      // dengan grid, perbesar sampai blok sekitar 240 m terlihat jelas
-      map.flyTo({ center: pusat, zoom: Math.max(map.getZoom(), grid ? 14.6 : 13.7), pitch: tigaD ? 58 : 0, padding: bantalan(true), duration: 1500 })
+      // 3D (bawaan saat memilih lokasi): langsung miring dan diputar dari utara, cukup dekat untuk
+      // bangunan di sekitar titik. Arah putar pengguna sendiri dipertahankan.
+      const b = map.getBearing()
+      const belumDiputar = Math.abs(b) < 1 || Math.abs(b - MAP.bearing) < 1
+      const zoom = tigaD && grid ? Math.max(map.getZoom(), KAMERA_PILIH.zoom) : Math.max(map.getZoom(), grid ? 14.6 : 13.7)
+      map.flyTo({
+        center: pusat,
+        zoom,
+        pitch: tigaD ? KAMERA_PILIH.pitch : 0,
+        bearing: tigaD && belumDiputar ? KAMERA_PILIH.bearing : b,
+        padding: bantalan(true),
+        duration: kurangGerak() ? 0 : 1700,
+      })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selection, grid, gayaKe])
+  }, [selection, grid, tenor, gayaKe])
+
+  // ---------- simulasi turun tanah di sekitar titik: permukaan mulus turun tahun demi tahun ----------
+  const ulangSimulasi = useApp((s) => s.ulangSimulasi)
+  const simKini = useRef<{ kunci: string; ulang: number; batal: (() => void) | null }>({ kunci: '', ulang: 0, batal: null })
+  useEffect(() => {
+    const map = peta.current
+    const st = simKini.current
+    st.batal?.()
+    st.batal = null
+    if (!map || !map.getSource(SRC_SIM_DEM)) return
+    const sel = selection
+    if (!sel || !grid || !tigaD || mengukur) {
+      lepasSimulasi(map, tigaD)
+      st.kunci = ''
+      return
+    }
+    const kunci = sel.lngLat.join(',')
+    // animasi untuk titik baru, 3D baru dinyalakan, atau tombol putar ulang; ganti tenor langsung keadaan akhir
+    const animasi = (st.kunci !== kunci || st.ulang !== ulangSimulasi) && !kurangGerak()
+    st.kunci = kunci
+    st.ulang = ulangSimulasi
+    pasangSimulasi(map, susunMedan(grid, sel.lngLat, tenor))
+    if (!animasi) {
+      aturTurun(map, 1)
+      return
+    }
+    // datar selama kamera terbang, lalu turun setelah peta diam
+    aturTurun(map, 0)
+    st.batal = setelahDiam(map, () => {
+      let tahunTerakhir = -1
+      st.batal = jalankanSimulasi(map, (f) => {
+        // penanda dan label ikut permukaan tanah
+        penanda.current?.setLngLat(sel.lngLat)
+        labelKel.current?.setLngLat(sel.lngLat)
+        const lbl = labelTurun.current
+        if (!lbl) return
+        if (f >= 1) {
+          lbl.el.textContent = lbl.akhir
+          return
+        }
+        const y = Math.floor(f * tenor)
+        if (y === tahunTerakhir) return
+        tahunTerakhir = y
+        lbl.el.textContent = `Tahun ke-${y}: turun ${y === 0 ? '0 cm' : teksProyeksi(hitungProyeksi(lbl.laju, lbl.sigma, y as Tenor))}`
+      })
+    })
+  }, [selection, grid, tigaD, mengukur, tenor, gayaKe, ulangSimulasi])
 
   return (
     <div className="absolute inset-0" inert={!aktif}>

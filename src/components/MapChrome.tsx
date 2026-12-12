@@ -3,8 +3,8 @@
 // Ponsel: tombol ringkas (tanpa zoom, cukup cubit), legenda mini, legenda lengkap dalam lembar bawah,
 // dan tombol "Lokasi saya" untuk memeriksa tempat pengguna berdiri.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, CircleNotch, CornersOut, Crosshair, Drop, Minus, Plus, Stack, X } from '@phosphor-icons/react'
-import { LAJU_BINS, LABEL_KATEGORI, WARNA_AIR } from '../lib/config'
+import { ArrowRight, CircleNotch, CornersOut, Crosshair, Drop, GlobeHemisphereEast, Minus, Play, Plus, Stack, X } from '@phosphor-icons/react'
+import { LAJU_BINS, LABEL_KATEGORI, SIMULASI_TANAH, WARNA_AIR } from '../lib/config'
 import { fmt } from '../lib/format'
 import { LABEL_RUAS, sebaranAir } from '../lib/jaringan'
 import { JENIS_LAPIS, LABEL_LAPIS, LABEL_SINGKAT, type JenisLapis, type LapisKonteks } from '../lib/konteks'
@@ -231,6 +231,8 @@ function IsiLegenda() {
       </div>
       {modePeta === 'kategori' && <p className="mt-2 text-[11.5px] leading-snug text-ink-3">Ambang dalam cm/tahun, masih asumsi awal.</p>}
       {ukuranSel != null && !lapisAktif && <p className="mt-2 text-[11.5px] leading-snug text-ink-3">Satu kotak di peta = satu piksel, sekitar {fmt(ukuranSel)} m.</p>}
+      <CatatanTema />
+      <CatatanSatelit />
       {adaKonteks && (
         <>
           <PilihLapis />
@@ -239,6 +241,46 @@ function IsiLegenda() {
       )}
       <PilihAir />
     </>
+  )
+}
+
+/** Arti simulasi turun tanah di sekitar titik terpilih (tampilan 3D), dan tombol putar ulang. */
+function CatatanTema() {
+  const aktif = useApp((s) => s.tigaD && !!s.selection && !!s.grid && !s.ukur)
+  const tenor = useApp((s) => s.tenor)
+  const putarSimulasi = useApp((s) => s.putarSimulasi)
+  if (!aktif) return null
+  return (
+    <div className="mt-2.5 border-t border-line pt-2.5 text-[11.5px] leading-snug text-ink-2">
+      <span className="font-semibold text-ink">Simulasi turun tanah:</span> di dalam lingkaran putus-putus, permukaan tanah digambar
+      turun mengikuti laju tiap piksel selama {tenor} tahun; di luar lingkaran = permukaan hari ini. Kedalaman dilebih-lebihkan{' '}
+      {SIMULASI_TANAH.skalaTegak}× supaya terlihat; makin gelap, makin dalam. Garis kuning berangka = perkiraan turun nyata (cm).
+      Bangunan ikut turun bersama tanahnya dan dibuat tembus pandang supaya bentuk tanah terlihat. Bukan ukuran per bangunan.
+      <button
+        type="button"
+        onClick={putarSimulasi}
+        className="mt-2 flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-[12px] font-semibold text-ink hover:bg-surface-2"
+      >
+        <Play size={12} weight="fill" aria-hidden="true" />
+        Putar ulang simulasi
+      </button>
+    </div>
+  )
+}
+
+function CatatanSatelit() {
+  const tampil = useApp((s) => s.satelit || !!s.ukur)
+  if (!tampil) return null
+  return <p className="mt-2 text-[11px] leading-snug text-ink-3">Citra satelit Esri World Imagery; tanggal citra bisa berbeda antartempat.</p>
+}
+
+function TombolSatelit() {
+  const satelit = useApp((s) => s.satelit)
+  const setSatelit = useApp((s) => s.setSatelit)
+  return (
+    <IconButton label={satelit ? 'Ganti ke peta biasa' : 'Tampilkan citra satelit'} aktif={satelit} onClick={() => setSatelit(!satelit)}>
+      <GlobeHemisphereEast size={18} />
+    </IconButton>
   )
 }
 
@@ -435,6 +477,7 @@ export default function MapChrome() {
             <Stack size={18} />
           </IconButton>
           <TombolTigaD />
+          <TombolSatelit />
           <IconButton label="Tampilkan seluruh wilayah" onClick={() => jembatanPeta.aturUlang?.()}>
             <CornersOut size={18} />
           </IconButton>
@@ -463,12 +506,14 @@ export default function MapChrome() {
           <Minus size={18} />
         </IconButton>
         <TombolTigaD />
+        <TombolSatelit />
         <IconButton label="Tampilkan seluruh wilayah" onClick={() => jembatanPeta.aturUlang?.()}>
           <CornersOut size={18} />
         </IconButton>
       </div>
 
-      <Panel aria-label="Legenda peta" data-tur="legenda" className="scroll-thin absolute bottom-11 right-4 z-10 max-h-[calc(100dvh-140px)] w-[336px] overflow-y-auto p-4">
+      {/* tinggi legenda dibatasi supaya tidak menutup kolom tombol peta (88 px + 5 tombol) */}
+      <Panel aria-label="Legenda peta" data-tur="legenda" className="scroll-thin absolute bottom-11 right-4 z-10 max-h-[calc(100dvh-352px)] w-[336px] overflow-y-auto p-4">
         <IsiLegenda />
       </Panel>
     </>

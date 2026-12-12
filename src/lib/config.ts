@@ -85,6 +85,33 @@ export const ADAPTASI_HARGA_MAKS = 100_000_000
 /** Ukur luas rumah di peta: kamera diperbesar ke UKUR_ZOOM; batas zoom dinaikkan sementara supaya sudut atap terlihat. */
 export const UKUR_ZOOM = 18
 export const UKUR_ZOOM_MAKS = 20.5
+/** Kamera saat lokasi dipilih: langsung miring (3D) dan diputar dari utara. Arah putar dipakai bila
+ *  pengguna belum memutar peta sendiri. */
+export const KAMERA_PILIH = { zoom: 15.4, pitch: 58, bearing: -32 } as const
+/** Simulasi turun tanah (tampilan 3D, setelah lokasi dipilih). Di dalam lingkaran radiusM, permukaan tanah
+ *  digambar turun sesuai laju piksel selama tenor (dihaluskan antarpiksel, kernel Gauss sigmaSel piksel), lalu
+ *  meluruh mulus ke permukaan hari ini mulai tepiMulai × radius. Kedalaman dilebih-lebihkan skalaTegak kali
+ *  supaya terlihat; bangunan 3D ikut turun bersama tanahnya. Penanda visual, bukan ukuran per bangunan.
+ *  kedalaman (m) = turun (cm) / 100 × skalaTegak, paling dalam maksDalamM. */
+export const SIMULASI_TANAH = {
+  radiusM: 480,
+  tepiMulai: 0.55,
+  sigmaSel: 0.8,
+  skalaTegak: 50,
+  maksDalamM: 100,
+  /** titik kisi medan per sisi (sekitar 7 m antartitik untuk radius 480 m) */
+  kisi: 140,
+  /** durasi animasi (ms): jeda, lalu tanah turun mulus dari tahun 0 sampai tenor */
+  jedaMs: 400,
+  turunMs: 4200,
+} as const
+/** Citra satelit (Esri World Imagery). Atribusi wajib tampil. Untuk layanan produksi berskala besar,
+ *  pakai kunci ArcGIS atau penyedia citra berlisensi. */
+export const SATELIT = {
+  url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  atribusi: 'Citra © Esri, Maxar, Earthstar Geographics',
+  maxzoom: 19,
+} as const
 /** Peta mini jaringan air minum di laporan dan PDF: kotak radius ini (m) di sekitar titik. */
 export const RADIUS_PETA_AIR_M = 250
 /** Warna lapis air: pipa utama, pipa pembagi, dan sel yang turun cepat tanpa jaringan dalam jangkauan. */
