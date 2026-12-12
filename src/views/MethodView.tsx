@@ -3,7 +3,23 @@
 // Status tiap langkah dan sumber dihitung dari metadata dataset, bukan ditulis mati.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowCounterClockwise, ArrowRight, DownloadSimple, UploadSimple } from '@phosphor-icons/react'
-import { batasan, LABEL_KATEGORI, PRINSIP, TENORS, URUTAN_KATEGORI } from '../lib/config'
+import {
+  ADAPTASI_LUAS_BATAS,
+  ADAPTASI_LUAS_M2,
+  ADAPTASI_TINGGI_BATAS,
+  ADAPTASI_TINGGI_CM,
+  batasan,
+  DEFAULT_THRESHOLDS,
+  LABEL_KATEGORI,
+  PAROH_TRIWULAN,
+  PRINSIP,
+  TENORS,
+  TREN_AMBANG_CM,
+  URUTAN_KATEGORI,
+} from '../lib/config'
+import { kalimatKapan } from '../lib/adaptasi'
+import { kalimatUji, useRingkasan } from '../lib/ringkasan'
+import type { Grid } from '../lib/grid'
 import { urlWilayah, wilayahById, type IdWilayah } from '../lib/wilayah'
 import { keDataset, unduhBerkas } from '../lib/data'
 import { fmt, fmtPeriode, fmtTanggal } from '../lib/format'
@@ -20,6 +36,7 @@ const BAGIAN = [
   ['status', 'Status data'],
   ['kategori', 'Kategori'],
   ['proyeksi', 'Proyeksi Tenor'],
+  ['adaptasi', 'Rencana Adaptasi'],
   ['alur', 'Alur olah data'],
   ['sumber', 'Sumber data'],
   ['konteks', 'Lapis konteks'],
@@ -159,7 +176,7 @@ const SUMBER_KONTEKS: Record<IdWilayah, { tataRuang: [string, string, 'rdtr' | '
   },
 }
 
-function susunSumber(meta: DatasetMeta | null, konteks: Partial<Record<JenisLapis, LapisKonteks>>, wilayah: IdWilayah): [string, string, StatusPil][] {
+function susunSumber(meta: DatasetMeta | null, konteks: Partial<Record<JenisLapis, LapisKonteks>>, wilayah: IdWilayah, air: boolean): [string, string, StatusPil][] {
   const sk = SUMBER_KONTEKS[wilayah]
   const p = prosesOlahan(meta)
   const geologiResmi = konteks.geologi?.meta.jenis === 'resmi'
@@ -176,6 +193,7 @@ function susunSumber(meta: DatasetMeta | null, konteks: Partial<Record<JenisLapi
     ...(geologiResmi ? [] : [['Satuan geologi dari bentuk lahan', 'Lapis geologi sementara', konteks.geologi ? 'Perkiraan' : 'Tidak tersedia terbuka'] as [string, string, StatusPil]]),
     ...(sk.kuarter ? [[sk.kuarter, 'Rincian endapan muda', 'Perlu akun'] as [string, string, StatusPil]] : []),
     ['Peta bidang tanah BHUMI ATR/BPN', 'Batas persil dan NIB: laporan menautkan ke BHUMI, karena tidak ada layanan peta terbuka', 'Ditautkan'],
+    ['Jaringan air minum (RDTR atau PDAM setempat)', 'Status air perpipaan di Rencana Adaptasi dan lapis jaringan di peta', air ? 'Dipakai' : 'Rencana'],
     [
       'Bahaya banjir, gelombang ekstrem, dan abrasi (InaRISK BNPB)',
       'Lapis konteks bahaya, dengan atribusi (lisensi pemakaian ulang tidak dicantumkan)',
@@ -349,6 +367,107 @@ const ARTI: Record<Kategori, string> = {
   sedang: 'Ada penurunan yang perlu ditanyakan ke pengembang: elevasi lantai dan jenis pondasi.',
   tinggi: 'Penurunan cepat. Perlu pemeriksaan lebih dalam dan rencana adaptasi.',
   'tidak-memadai': 'Satelit belum bisa mengukur di sini. Bukan berarti aman, bukan berarti berisiko.',
+}
+
+/** Rencana Adaptasi: rumus jadwal dan biaya, asumsi (dari config.ts), cara ukur luas, tanda tren dan uji garis lurus
+ *  (angka dari ringkasan-wilayah.json), dan jaringan air minum. */
+function BagianAdaptasi({ grid, wilayah }: { grid: Grid | null; wilayah: IdWilayah }) {
+  const ringkasan = useRingkasan()
+  const air = grid?.kepala.air
+  const namaDari = (id: IdWilayah, nama?: string) => nama ?? wilayahById(id)?.nama ?? id
+  const baris = (ringkasan ?? []).filter((w) => w.status === 'olahan' && w.paparan)
+  const uji = baris.filter((w) => w.paparan?.ujiMundur)
+  const denganAir = baris.filter((w) => w.paparan?.air).map((w) => namaDari(w.id, w.nama))
+  const ambang = fmt(TREN_AMBANG_CM)
+  const judul = 'text-[16px] font-bold text-ink'
+  return (
+    <>
+      <p>
+        Rencana Adaptasi menerjemahkan Proyeksi Tenor menjadi langkah: kapan dan berapa kali lantai rumah perlu ditinggikan selama tenor, dan perkiraan biayanya. Versi lengkap tampil untuk
+        kategori sedang dan tinggi. Kategori rendah dan data tidak memadai mendapat versi ringkas tanpa jadwal dan biaya.
+      </p>
+      <ul className="space-y-1 rounded-[12px] bg-surface-2 p-4 font-mono text-[13px] text-ink">
+        <li>Laju jadwal = laju + ketidakpastian</li>
+        <li>Bila tren makin cepat: laju jadwal = laju terbaru + ketidakpastian, bila lebih besar</li>
+        <li>Turun selama tenor = laju jadwal × tenor</li>
+        <li>Jumlah peninggian = turun ÷ tinggi sekali peninggian, dibulatkan</li>
+        <li>Jarak antarpeninggian = tinggi sekali peninggian ÷ laju jadwal</li>
+        <li>Biaya = jumlah peninggian × luas lantai × harga per m²</li>
+        <li>Per bulan = biaya ÷ (tenor × 12)</li>
+      </ul>
+      <p>
+        Laju jadwal memakai batas atas supaya persiapan tidak terlambat. Bila penurunan selama tenor belum mencapai satu kali peninggian, jumlahnya 0. Rupiah dibulatkan ke ribuan dan selalu
+        disebut perkiraan. Jadwal ini pegangan perencanaan, bukan tanggal pasti.
+      </p>
+      <p>
+        <span className="font-semibold text-ink">Kapan meninggikan:</span> {kalimatKapan(ADAPTASI_TINGGI_CM)}
+      </p>
+
+      <h3 className={judul}>Asumsi</h3>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-1.5 text-[14px]">
+        <dt className="text-ink-3">Tinggi sekali peninggian</dt>
+        <dd className="tnum text-ink">
+          {fmt(ADAPTASI_TINGGI_CM)} cm, asumsi awal. Bisa diubah {fmt(ADAPTASI_TINGGI_BATAS.min)} sampai {fmt(ADAPTASI_TINGGI_BATAS.max)} cm. Perlu dicek ke warga dan pengembang setempat.
+        </dd>
+        <dt className="text-ink-3">Luas lantai</dt>
+        <dd className="tnum text-ink">
+          Bawaan {fmt(ADAPTASI_LUAS_M2)} m² (ukuran umum rumah subsidi). Bisa diketik ({fmt(ADAPTASI_LUAS_BATAS.min)} sampai {fmt(ADAPTASI_LUAS_BATAS.max)} m²) atau diukur di peta.
+        </dd>
+        <dt className="text-ink-3">Harga per m²</dt>
+        <dd className="text-ink">Tidak ada angka bawaan. Diisi dari pengembang, kontraktor, atau harga satuan pemda (HSPK). Tanpa harga, biaya tidak dihitung.</dd>
+        <dt className="text-ink-3">Tanda tren</dt>
+        <dd className="tnum text-ink">
+          Dua paruh masing-masing {fmt(PAROH_TRIWULAN)} triwulan, ambang ±{ambang} cm/tahun.
+        </dd>
+      </dl>
+
+      <h3 className={judul}>Mengukur luas di peta</h3>
+      <p>
+        Ketuk atap untuk mengambil bentuk bangunan dari peta dasar OpenStreetMap, atau ketuk sudut rumah satu per satu. Luas dihitung pada bidang datar di sekitar rumah dengan rumus luas poligon
+        (shoelace). Yang terukur adalah luas lantai dasar dilihat dari atas, bukan luas tanah atau total lantai bertingkat. Bentuk bangunan OpenStreetMap digambar relawan, jadi periksa dulu
+        sebelum dipakai.
+      </p>
+
+      <h3 className={judul}>Tanda tren dan uji garis lurus</h3>
+      <p>
+        Proyeksi memakai garis lurus. Untuk memeriksanya, deret triwulan di blok titik dibagi dua: {fmt(PAROH_TRIWULAN)} triwulan pertama dan {fmt(PAROH_TRIWULAN)} triwulan terakhir. Garis lurus
+        di tiap paruh memberi laju awal dan laju terbaru. Bila laju terbaru lebih cepat lebih dari {ambang} cm/tahun, titik ditandai makin cepat dan jadwal memakai laju terbaru. Bila lebih lambat
+        lebih dari {ambang} cm/tahun, titik ditandai melambat dan proyeksi garis lurus cenderung kebesaran. Selain itu, laju tetap.
+      </p>
+      <p>
+        Uji mundur: untuk piksel yang turun minimal {fmt(DEFAULT_THRESHOLDS.tinggi)} cm/tahun, garis dari paruh pertama diperpanjang sampai triwulan terakhir, lalu dibandingkan dengan ukuran
+        satelit. Hasilnya:
+      </p>
+      {ringkasan === undefined ? (
+        <Skeleton className="h-16 w-full" />
+      ) : uji.length ? (
+        <ul className="list-disc space-y-1 pl-5 text-[13.5px]">
+          {uji.map((w) => (
+            <li key={w.id}>
+              <span className="font-semibold text-ink">{namaDari(w.id, w.nama)}:</span> {kalimatUji(w.paparan!.ujiMundur!)}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-[13.5px] text-ink-3">Hasil uji belum tersedia.</p>
+      )}
+
+      <h3 className={judul}>Jaringan air minum</h3>
+      <p>
+        Status air perpipaan di laporan dan lapis jaringan di peta memakai peta rencana jaringan air minum dari RDTR. Ruasnya dirasterkan ke grid piksel lalu diperlebar satu sel, jadi titik
+        dihitung dekat jaringan bila ada ruas dalam {air ? `sekitar ${fmt(air.lebarM)} m` : 'satu sel grid'}. Ruas di peta rencana bisa belum dibangun, jadi aplikasi selalu menulis &ldquo;menurut
+        RDTR&rdquo; dan menyarankan bertanya ke PDAM setempat.
+      </p>
+      <p>
+        SubTen tidak menyatakan bahwa beralih ke air perpipaan menurunkan laju di satu rumah. Penurunan bisa diperlambat bila satu kawasan mengurangi pengambilan air tanah.
+      </p>
+      <p className="text-[13px]">
+        {namaDari(wilayah)}: {air ? `${air.judul}.` : 'data jaringan belum tersedia terbuka. Tanyakan ke PDAM setempat.'}
+        {denganAir.length > 0 && !(air && denganAir.length === 1) && ` Data jaringan saat ini tersedia untuk ${denganAir.join(', ')}.`}
+      </p>
+      <p className="font-semibold text-ink">Rencana ini alat perencanaan bagi pembeli, bukan penilaian kredit: kategori tinggi diikuti rencana adaptasi, bukan penolakan.</p>
+    </>
+  )
 }
 
 function Pil({ teks }: { teks: string }) {
@@ -602,7 +721,7 @@ export default function MethodView() {
   const lebarBlok = lebarBlokM(grid)
   const wilayah = useApp((s) => s.wilayah)
   const alur = susunAlur(meta, wilayah)
-  const sumber = susunSumber(meta, konteks, wilayah)
+  const sumber = susunSumber(meta, konteks, wilayah, !!grid?.kepala.air)
   // tautan dari legenda peta: #/metode?bagian=konteks
   const bagian = rute.params.get('bagian')
   useEffect(() => {
@@ -744,6 +863,10 @@ export default function MethodView() {
           </ul>
           <Kalkulator />
           <p>Selalu dibaca sebagai rentang. Tren masa lalu bisa berubah.</p>
+        </Bagian>
+
+        <Bagian id="adaptasi" judul="Rencana Adaptasi">
+          <BagianAdaptasi grid={grid} wilayah={wilayah} />
         </Bagian>
 
         <Bagian id="alur" judul="Alur olah data">
