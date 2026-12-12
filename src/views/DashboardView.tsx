@@ -10,6 +10,7 @@ import { hitungProyeksi, klasifikasi, teksProyeksi } from '../lib/risk'
 import { navigasi } from '../lib/router'
 import { useApp } from '../lib/store'
 import type { Kategori, Kawasan, Proyeksi, Tenor } from '../lib/types'
+import PaparanAirTanah from '../components/PaparanAirTanah'
 import RingkasanWilayah from '../components/RingkasanWilayah'
 import { wilayahById } from '../lib/wilayah'
 import { Button, Card, cx, JudulBagian, KategoriBadge, Notice, Segmented, Skeleton, Stat, Swatch, warnaKategori } from '../ui/primitives'
@@ -217,6 +218,7 @@ export default function DashboardView() {
       <h1 className="text-[28px] font-bold tracking-tight text-ink md:text-[34px]">Dashboard kawasan</h1>
       <p className="mt-1 max-w-[65ch] text-[15px] text-ink-2">Pra-skrining banyak lokasi sekaligus untuk pengembang dan lembaga pembiayaan.</p>
       <RingkasanWilayah />
+      <PaparanAirTanah />
       <h2 className="mt-8 text-[20px] font-bold tracking-tight text-ink">Kelurahan di {wilayahById(wilayah)?.nama}</h2>
       {adaGrid && (
         <p className="mt-1 max-w-[65ch] text-[13.5px] text-ink-3">

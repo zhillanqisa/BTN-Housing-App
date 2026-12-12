@@ -83,6 +83,13 @@ const LANGKAH: Langkah[] = [
     gulir: true,
   },
   {
+    sasaran: 'lap-adaptasi',
+    judul: 'Rencana adaptasi',
+    isi: 'Berapa kali rumah perlu ditinggikan selama cicilan, kira-kira kapan, dan apakah penurunannya makin cepat. Zona tinggi berarti perlu rencana, bukan berarti tidak bisa membeli rumah.',
+    masuk: bukaLaporanContoh,
+    gulir: true,
+  },
+  {
     sasaran: 'lap-konteks',
     judul: 'Konteks lokasi',
     isi: 'Zona tata ruang, jenis batuan, dan bahaya banjir di titik itu, lengkap dengan artinya bagi pembeli rumah dan yang perlu ditanyakan ke penjual.',

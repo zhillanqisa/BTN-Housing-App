@@ -14,6 +14,7 @@ PA_WILAYAH=jakarta python pipeline/01_cari_pasangan.py --lintasan asc
 PA_WILAYAH=jakarta python pipeline/07b_geologi_lembar.py   # Semarang: 07a_digitasi_geologi.py
 PA_WILAYAH=jakarta python pipeline/07_konteks.py
 PA_WILAYAH=jakarta python pipeline/07c_bahaya.py           # bahaya banjir dan abrasi InaRISK BNPB
+PA_WILAYAH=pekalongan python pipeline/07d_air_minum.py      # jaringan air minum RDTR (hanya Pekalongan)
 node scripts/ringkasan-wilayah.mjs                         # kartu perbandingan di Dashboard
 ```
 
@@ -78,6 +79,7 @@ Semua langkah sudah dijalankan penuh pada 14 November 2026.
 | 7a. Digitasi peta geologi PSG | `07a_digitasi_geologi.py` | 7 satuan batuan di dalam kota |
 | 7. Lapis konteks: zona RDTR, pola ruang RTRW, dan geologi | `07_konteks.py` | Semarang: 17 zona RTRW Kota (39 sub-zona), 7 satuan geologi, statistik laju per zona dan satuan |
 | 7c. Bahaya banjir dan abrasi (InaRISK BNPB) | `07c_bahaya.py` | Semarang: banjir rendah 7,8, sedang 70,6, tinggi 33,4 km²; abrasi 7,4 km² di jalur pantai |
+| 7d. Jaringan air minum RDTR (Rencana Adaptasi, A3) | `07d_air_minum.py` | Pekalongan: 10.019 ruas; 91% piksel turun ≥ 4 cm/th dalam sekitar 120 m jaringan, 3,2 km² tanpa jaringan |
 
 `status_hyp3.py` menampilkan status job di HyP3 dan sisa kredit.
 

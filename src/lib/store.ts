@@ -2,9 +2,11 @@
 // tenor, ambang kategori, daftar banding, dan tampilan peta.
 import { useMemo } from 'react'
 import { create } from 'zustand'
-import { DEFAULT_TENOR, DEFAULT_THRESHOLDS, MAKS_BANDING, THRESHOLD_LIMITS } from './config'
+import { ADAPTASI_HARGA_MAKS, ADAPTASI_LUAS_BATAS, ADAPTASI_LUAS_M2, ADAPTASI_TINGGI_BATAS, ADAPTASI_TINGGI_CM, DEFAULT_TENOR, DEFAULT_THRESHOLDS, MAKS_BANDING, THRESHOLD_LIMITS } from './config'
 import { ambilDatasetDemo, cariKawasanDiTitik, indeksKawasan } from './data'
 import { ambilDeret, ambilGrid, type Grid } from './grid'
+import { ambilGarisAir, type RuasAir } from './jaringan'
+import { berpotongan, luasM2 } from './ukur'
 import { ambilKonteks, JENIS_LAPIS, type JenisLapis, type LapisKonteks } from './konteks'
 import { bacaLokasi, kunciTitik, LABEL_TITIK, type Bacaan } from './lokasi'
 import { urlWilayah, WILAYAH_AWAL, wilayahDiTitik, type IdWilayah } from './wilayah'
@@ -59,6 +61,23 @@ export interface AppState {
   lapisKonteks: JenisLapis | null
   /** Wilayah yang sedang dibuka. Semua data (kelurahan, grid, konteks) milik wilayah ini. */
   wilayah: IdWilayah
+  /** Rencana Adaptasi: tinggi sekali peninggian (cm), isian pengguna dengan bawaan ADAPTASI_TINGGI_CM */
+  tinggiPeninggian: number
+  /** Rencana Adaptasi: luas lantai (m²), bawaan ADAPTASI_LUAS_M2 */
+  luasLantai: number
+  /** Rencana Adaptasi: harga per m² sekali peninggian (Rp). null = belum diisi; tidak ada nilai bawaan */
+  hargaM2: number | null
+  /** Lapis jaringan air minum menurut RDTR di peta (A3). Hanya berarti bila grid wilayah punya lapis air. */
+  lapisAir: boolean
+  /** Garis jaringan air wilayah ini. null sampai diminta (lapis peta atau peta mini laporan). */
+  garisAir: RuasAir[] | null
+  /** Mode ukur luas rumah di peta: sudut yang sudah diketuk. null = tidak sedang mengukur.
+   *  dariBangunan: bentuk diambil dari peta bangunan; manual: ketukan selalu menambah sudut. */
+  ukur: { titik: Position[]; dariBangunan: boolean; manual: boolean } | null
+  /** Bentuk rumah dari ukur terakhir (tampil di peta). null bila luas diketik. */
+  bentukRumah: Position[] | null
+  /** Naik setiap tombol "Lihat di peta" ditekan: peta mendekat ke titik, lembar ponsel turun. */
+  fokusPeta: number
 
   muatDemo: () => Promise<void>
   /** Pindah wilayah: muat datanya; pilihan titik dipertahankan hanya bila ada di wilayah baru. */
@@ -76,9 +95,33 @@ export interface AppState {
   setModePeta: (m: ModePeta) => void
   setTigaD: (v: boolean) => void
   setLapisKonteks: (l: JenisLapis | null) => void
+  setTinggiPeninggian: (cm: number) => void
+  setLuasLantai: (m2: number) => void
+  /** null atau 0 mengosongkan isian */
+  setHargaM2: (rp: number | null) => void
+  /** Nyalakan atau matikan lapis jaringan air; garisnya dimuat saat pertama dinyalakan. */
+  setLapisAir: (v: boolean) => void
+  /** Pengguna mematikan lapis air: tetap mati saat titik lain dipilih. */
+  matikanLapisAir: () => void
+  muatGarisAir: () => Promise<void>
+  mulaiUkur: () => void
+  setTitikUkur: (titik: Position[], dariBangunan?: boolean) => void
+  /** Kosongkan gambar dan gambar sudut demi sudut (tanpa mengambil bentuk bangunan). */
+  gambarSendiri: () => void
+  /** Tampilkan satu lapis (jaringan air atau lapis konteks) di peta dan dekatkan peta ke titik terpilih. */
+  tampilkanDiPeta: (l: 'air' | JenisLapis) => void
+  /** Akhiri mode ukur. pakai = true: luas gambar jadi luas lantai. true bila luas dipakai. */
+  selesaiUkur: (pakai: boolean) => boolean
 }
 
 let mintaKe = 0
+/** grid yang garis jaringannya sedang atau sudah dimuat (mencegah unduhan ganda) */
+let garisDimuat: Grid | null = null
+let janjiGaris: Promise<void> | null = null
+/** Pengguna mematikan lapis jaringan air lewat legenda: jangan dinyalakan otomatis lagi. */
+let airDimatikan = false
+/** Lapis jaringan air menyala sendiri saat laporan dibuka di wilayah yang punya datanya (A3 dipetakan, bukan hanya teks). */
+const airOtomatis = (grid: Grid | null) => !airDimatikan && !!grid?.air && !!grid.kepala.berkas.airGaris
 /** Wilayah milik data yang sedang terpasang; beda dengan state.wilayah selama data wilayah baru dimuat. */
 let wilayahTermuat: IdWilayah | null = null
 
@@ -101,6 +144,14 @@ export const useApp = create<AppState>()((set, get) => ({
   konteks: {},
   lapisKonteks: null,
   wilayah: WILAYAH_AWAL,
+  tinggiPeninggian: ADAPTASI_TINGGI_CM,
+  luasLantai: ADAPTASI_LUAS_M2,
+  hargaM2: null,
+  lapisAir: false,
+  garisAir: null,
+  ukur: null,
+  bentukRumah: null,
+  fokusPeta: 0,
 
   muatDemo: async () => {
     const w = get().wilayah
@@ -169,7 +220,12 @@ export const useApp = create<AppState>()((set, get) => ({
       versiGrid: s.versiGrid + 1,
       banding: s.banding.filter((t) => cariKawasanDiTitik(t.lngLat, kawasan)),
       selection: sel ? { ...sel, kawasanId: k?.id ?? null, label } : null,
+      // garis jaringan milik wilayah lama; lapis air tetap menyala hanya bila wilayah baru punya datanya
+      garisAir: null,
+      lapisAir: (s.lapisAir || (!!s.selection && airOtomatis(grid ?? null))) && !!grid?.air,
+      ukur: null,
     }))
+    if (get().lapisAir) void get().muatGarisAir()
   },
 
   pilihTitik: (lngLat, asal, label) => {
@@ -177,7 +233,9 @@ export const useApp = create<AppState>()((set, get) => ({
     const k = cariKawasanDiTitik(lngLat, kawasan)
     // tanpa grid, angka yang tampil adalah rata-rata kelurahan: beri nama kelurahannya
     const bawaan = !grid && k ? `Kelurahan ${k.nama}` : LABEL_TITIK
-    set({ selection: { lngLat, kawasanId: k?.id ?? null, label: label?.trim() || bawaan, asal } })
+    // bentuk rumah hasil ukur milik lokasi lama: dilepas, luasnya tetap sebagai isian
+    set({ selection: { lngLat, kawasanId: k?.id ?? null, label: label?.trim() || bawaan, asal }, ukur: null, bentukRumah: null })
+    if (airOtomatis(grid)) get().setLapisAir(true)
   },
 
   pilihKawasan: (id, asal) => {
@@ -185,10 +243,11 @@ export const useApp = create<AppState>()((set, get) => ({
     if (!k) return
     // dengan grid, yang dibaca adalah blok piksel di pusat kelurahan, bukan rata-rata kelurahan
     const label = get().grid ? `Pusat Kelurahan ${k.nama}` : `Kelurahan ${k.nama}`
-    set({ selection: { lngLat: k.pusat, kawasanId: k.id, label, asal } })
+    set({ selection: { lngLat: k.pusat, kawasanId: k.id, label, asal }, ukur: null, bentukRumah: null })
+    if (airOtomatis(get().grid)) get().setLapisAir(true)
   },
 
-  tutupLaporan: () => set({ selection: null }),
+  tutupLaporan: () => set({ selection: null, ukur: null, bentukRumah: null }),
   setTenor: (tenor) => set({ tenor }),
   setThresholds: (t) => set({ thresholds: rapikanAmbang(t) }),
   resetThresholds: () => set({ thresholds: DEFAULT_THRESHOLDS }),
@@ -219,6 +278,63 @@ export const useApp = create<AppState>()((set, get) => ({
   setModePeta: (modePeta) => set({ modePeta }),
   setTigaD: (tigaD) => set({ tigaD }),
   setLapisKonteks: (lapisKonteks) => set({ lapisKonteks }),
+  setTinggiPeninggian: (cm) => {
+    if (!Number.isFinite(cm)) return
+    const { min, max } = ADAPTASI_TINGGI_BATAS
+    set({ tinggiPeninggian: Math.min(max, Math.max(min, Math.round(cm))) })
+  },
+  setLuasLantai: (m2) => {
+    if (!Number.isFinite(m2)) return
+    const { min, max } = ADAPTASI_LUAS_BATAS
+    // luas diketik: bentuk hasil ukur tidak lagi mewakili isian
+    set({ luasLantai: Math.min(max, Math.max(min, Math.round(m2))), bentukRumah: null })
+  },
+  setHargaM2: (rp) => set({ hargaM2: rp != null && Number.isFinite(rp) && rp > 0 ? Math.min(ADAPTASI_HARGA_MAKS, Math.round(rp)) : null }),
+
+  setLapisAir: (v) => {
+    if (v) airDimatikan = false
+    set({ lapisAir: v })
+    if (v) void get().muatGarisAir()
+  },
+  matikanLapisAir: () => {
+    airDimatikan = true
+    set({ lapisAir: false })
+  },
+  muatGarisAir: () => {
+    const { grid, garisAir, wilayah } = get()
+    const nama = grid?.kepala.berkas.airGaris
+    if (!grid || !nama || garisAir) return Promise.resolve()
+    // pemanggil kedua (mis. PDF) menunggu unduhan yang sama
+    if (garisDimuat === grid && janjiGaris) return janjiGaris
+    garisDimuat = grid
+    const url = urlWilayah(wilayah).grid
+    janjiGaris = ambilGarisAir(url.slice(0, url.lastIndexOf('/') + 1) + nama)
+      .catch(() => null)
+      .then((ruas) => {
+        // wilayah sudah berganti selama memuat: abaikan; gagal: boleh dicoba lagi
+        if (get().grid === grid && ruas) set({ garisAir: ruas })
+        else if (garisDimuat === grid) garisDimuat = null
+      })
+    return janjiGaris
+  },
+  mulaiUkur: () => set({ ukur: { titik: [], dariBangunan: false, manual: false } }),
+  setTitikUkur: (titik, dariBangunan = false) => set((s) => ({ ukur: { titik, dariBangunan, manual: s.ukur?.manual ?? false } })),
+  gambarSendiri: () => set({ ukur: { titik: [], dariBangunan: false, manual: true } }),
+  tampilkanDiPeta: (l) => {
+    // satu lapis sekali tampil supaya peta tetap terbaca
+    if (l === 'air') {
+      set((s) => ({ lapisAir: true, lapisKonteks: null, fokusPeta: s.fokusPeta + 1 }))
+      void get().muatGarisAir()
+    } else set((s) => ({ lapisKonteks: l, lapisAir: false, fokusPeta: s.fokusPeta + 1 }))
+  },
+  selesaiUkur: (pakai) => {
+    const u = get().ukur
+    const luas = u ? luasM2(u.titik) : 0
+    const { min, max } = ADAPTASI_LUAS_BATAS
+    const sah = pakai && !!u && u.titik.length >= 3 && luas >= min && luas <= max && !berpotongan(u.titik)
+    set(sah ? { ukur: null, luasLantai: Math.round(luas), bentukRumah: u!.titik } : { ukur: null })
+    return sah
+  },
 }))
 
 /** Hook: bacaan untuk satu titik (blok piksel bila ada grid, kelurahan bila tidak). null = di luar wilayah. */

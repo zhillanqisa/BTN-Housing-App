@@ -7,10 +7,12 @@ import { LABEL_KATEGORI, MAKS_BANDING, TENORS } from '../lib/config'
 import { fmt, fmtKoordinat } from '../lib/format'
 import { hitungProyeksi, kalimatStatus, teksProyeksi } from '../lib/risk'
 import { navigasi } from '../lib/router'
+import { useApp } from '../lib/store'
 import type { Position } from '../lib/types'
 import { Button, cx, IconButton, Notice, Segmented, Skeleton, Swatch, warnaKategori } from '../ui/primitives'
 import HistoryChart from './HistoryChart'
 import LembarBawah, { type PosisiLembar } from './LembarBawah'
+import { IsiRencanaAdaptasi, RingkasAdaptasi } from './RencanaAdaptasi'
 import { DaftarKonteks, IsiSumber, Langkah, useBarisKonteks, useLaporan, type Laporan } from './ReportPanel'
 import TenorVisual from './TenorVisual'
 
@@ -70,6 +72,7 @@ function Ringkas({ L }: { L: Laporan }) {
       <p className="mt-2.5 text-[12.5px] leading-snug text-ink-2">
         ± {fmt(k.sigma ?? 0, 1)} cm/tahun · turun <span className="font-semibold text-ink">{teksProyeksi(p)}</span> dalam {tenor} tahun
       </p>
+      <RingkasAdaptasi L={L} className="mt-1 px-0 py-0 text-[12.5px]" />
     </div>
   )
 }
@@ -122,6 +125,36 @@ export default function LaporanMobile() {
     setAktif('lap-ringkasan')
   }, [kunci])
 
+  // Ukur rumah di peta: lembar turun supaya atap terlihat; selesai mengukur, kembali ke bagian adaptasi.
+  const mengukur = useApp((s) => !!s.ukur)
+  const sempatUkur = useRef(false)
+  useEffect(() => {
+    if (mengukur) {
+      sempatUkur.current = true
+      setPosisi('kecil')
+      return
+    }
+    if (!sempatUkur.current) return
+    sempatUkur.current = false
+    setPosisi('penuh')
+    setAktif('lap-adaptasi')
+    // gulir lembar saja: scrollIntoView ikut menggeser wadah akar yang overflow-hidden
+    const t = window.setTimeout(() => {
+      const g = gulirRef.current
+      const el = document.getElementById('isian-luas')
+      if (!g || !el) return
+      const atas = g.scrollTop + el.getBoundingClientRect().top - g.getBoundingClientRect().top - g.clientHeight / 3
+      g.scrollTo({ top: Math.max(0, atas), behavior: 'smooth' })
+    }, 480)
+    return () => window.clearTimeout(t)
+  }, [mengukur])
+
+  // "Lihat di peta": lembar turun supaya lapisnya terlihat.
+  const fokusPeta = useApp((s) => s.fokusPeta)
+  useEffect(() => {
+    if (fokusPeta) setPosisi('kecil')
+  }, [fokusPeta])
+
   if (!L) return null
   const { selection, k, kel, titik, kategori, adaData, diBanding, lebarBlok, memuatDeret, periode, judul, subjudul, rataKelurahan, meta, tenor, setTenor, banding, sibuk, pesan, unduh, salin, kabari, tambahBanding, tutup } = L
   const lengkap = !!(k && kel && kategori)
@@ -135,6 +168,7 @@ export default function LaporanMobile() {
               { id: 'lap-proyeksi', label: 'Proyeksi' },
             ]
           : []),
+        { id: 'lap-adaptasi', label: 'Adaptasi' },
         { id: 'lap-konteks', label: 'Konteks' },
         { id: 'lap-langkah', label: 'Langkah' },
         { id: 'lap-sumber', label: 'Sumber' },
@@ -175,6 +209,7 @@ export default function LaporanMobile() {
       posisi={posisi}
       onPosisi={setPosisi}
       onTutup={tutup}
+      sembunyi={mengukur}
       gulirRef={gulirRef}
       intipRef={intipRef}
       melayang={
@@ -299,6 +334,15 @@ export default function LaporanMobile() {
               </Bagian>
             </>
           )}
+
+          <Bagian id="lap-adaptasi" judul="Rencana adaptasi">
+            {adaData && (
+              <div className="mb-4">
+                <Segmented label="Tenor KPR" penuh nilai={tenor} onUbah={setTenor} opsi={TENORS.map((t) => ({ nilai: t, label: `${t} tahun` }))} />
+              </div>
+            )}
+            <IsiRencanaAdaptasi L={L} />
+          </Bagian>
 
           <Bagian id="lap-konteks" judul="Konteks lokasi">
             <DaftarKonteks baris={baris} laju={adaData ? k!.laju : null} lngLat={selection.lngLat} />

@@ -1,6 +1,7 @@
 // Bacaan satu lokasi: dari blok piksel di sekitar titik, atau dari kelurahan bila data tanpa grid.
 import { cariKawasanDiTitik } from './data'
-import { statistikTitik, type Grid } from './grid'
+import { airDi, statistikTitik, type Grid } from './grid'
+import { hitungTren, type Tren } from './tren'
 import type { Kawasan, Position } from './types'
 
 export const LABEL_TITIK = 'Titik pilihan'
@@ -14,18 +15,30 @@ export interface Bacaan {
   data: Kawasan
   /** mode titik: jumlah piksel blok yang berada di dalam wilayah */
   nBlok: number
+  /** arah tren; null bila data tidak memadai atau deret belum dimuat */
+  tren: Tren | null
+  /** jaringan air minum di titik menurut lapis wilayah (mis. RDTR Pekalongan); null bila wilayah tanpa data jaringan */
+  air: { ada: boolean; lebarM: number; judul: string } | null
+}
+
+function bacaAir(grid: Grid, lngLat: Position): Bacaan['air'] {
+  const ada = airDi(grid, lngLat)
+  const info = grid.kepala.air
+  return ada == null || !info ? null : { ada, lebarM: info.lebarM, judul: info.judul }
 }
 
 /** null bila titik berada di luar wilayah uji. */
 export function bacaLokasi(lngLat: Position, kawasan: Kawasan[], grid: Grid | null): Bacaan | null {
   const kelurahan = cariKawasanDiTitik(lngLat, kawasan)
   if (!kelurahan) return null
-  if (!grid) return { mode: 'kawasan', kelurahan, data: kelurahan, nBlok: 0 }
+  if (!grid) return { mode: 'kawasan', kelurahan, data: kelurahan, nBlok: 0, tren: kelurahan.memadai ? hitungTren(kelurahan.deret) : null, air: null }
   const s = statistikTitik(grid, lngLat)
   return {
     mode: 'titik',
     kelurahan,
     nBlok: s.nBlok,
+    tren: s.memadai ? s.tren : null,
+    air: bacaAir(grid, lngLat),
     data: { ...kelurahan, laju: s.laju, sigma: s.sigma, sebaran: s.sebaran, nPiksel: s.nPiksel, koherensi: null, memadai: s.memadai, deret: s.deret },
   }
 }

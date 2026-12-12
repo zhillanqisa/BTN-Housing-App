@@ -2,6 +2,7 @@
 // Format file ditulis oleh scripts/build-demo-data.mjs (demo) dan pipeline/06_ekspor.py (olahan):
 // kepala JSON + biner Int16 little-endian, baris 0 = paling utara, indeks = baris * nx + kolom.
 import { BLOK_PIKSEL, MIN_PIKSEL_BLOK } from './config'
+import { lajuParoh, trenMedian, type LajuParoh, type Tren } from './tren'
 import type { BBox, Position } from './types'
 
 export interface KepalaGrid {
@@ -25,7 +26,11 @@ export interface KepalaGrid {
   /** tahun desimal tiap epoch deret */
   epoch: number[]
   nValid: number
-  berkas: { laju: string; sigma: string; deret: string }
+  /** air: Uint8 per sel, 1 = ada jaringan air minum dalam sekitar lebarM (opsional, ditulis pipeline/07d_air_minum.py);
+   *  airGaris: GeoJSON garis jaringan untuk lapis peta dan peta mini (opsional, dimuat saat diminta) */
+  berkas: { laju: string; sigma: string; deret: string; air?: string; airGaris?: string }
+  /** keterangan lapis jaringan air minum bila berkas.air ada */
+  air?: { judul: string; lebarM: number }
 }
 
 export interface Grid {
@@ -36,6 +41,8 @@ export interface Grid {
   posisi: Int32Array
   /** null sampai file deret selesai dimuat */
   deret: Int16Array | null
+  /** jaringan air minum per sel (1 = ada dalam sekitar kepala.air.lebarM); null bila wilayah tanpa data */
+  air: Uint8Array | null
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -54,6 +61,8 @@ export function validasiKepala(raw: unknown): KepalaGrid | null {
   if (!angka(nodata) || !angka(luar) || !angka(skalaLaju) || !angka(skalaDeret)) return null
   if (!Array.isArray(epoch) || !epoch.every(angka)) return null
   if (!isObj(berkas) || !namaSah(berkas.laju) || !namaSah(berkas.sigma) || !namaSah(berkas.deret)) return null
+  // lapis air opsional: nama berkas harus polos dan keterangannya lengkap, bila tidak diabaikan
+  const air = namaSah(berkas.air) && isObj(raw.air) && typeof raw.air.judul === 'string' && angka(raw.air.lebarM) ? { judul: raw.air.judul, lebarM: raw.air.lebarM } : null
   return {
     versi: angka(raw.versi) ? raw.versi : 1,
     jenis: typeof raw.jenis === 'string' ? raw.jenis : '',
@@ -68,7 +77,14 @@ export function validasiKepala(raw: unknown): KepalaGrid | null {
     skalaDeret,
     epoch: epoch as number[],
     nValid: 0,
-    berkas: { laju: berkas.laju, sigma: berkas.sigma, deret: berkas.deret },
+    berkas: {
+      laju: berkas.laju,
+      sigma: berkas.sigma,
+      deret: berkas.deret,
+      ...(air ? { air: berkas.air as string } : {}),
+      ...(air && namaSah(berkas.airGaris) ? { airGaris: berkas.airGaris } : {}),
+    },
+    ...(air ? { air } : {}),
   }
 }
 
@@ -99,9 +115,27 @@ export function susunGrid(kepala: KepalaGrid, laju: Int16Array, sigma: Int16Arra
     const v = laju[i]!
     if (v !== kepala.nodata && v !== kepala.luar) posisi[i] = nValid++
   }
-  const g: Grid = { kepala: { ...kepala, nValid }, laju, sigma, posisi, deret: null }
+  const g: Grid = { kepala: { ...kepala, nValid }, laju, sigma, posisi, deret: null, air: null }
   if (deret && !pasangDeret(g, deret)) return null
   return g
+}
+
+/** Pasang lapis jaringan air ke grid. false bila ukurannya tidak cocok. */
+export function pasangAir(g: Grid, air: Uint8Array): boolean {
+  if (air.length !== g.kepala.nx * g.kepala.ny || !g.kepala.air) return false
+  g.air = air
+  return true
+}
+
+/** Ada jaringan air minum di sel titik (dalam sekitar kepala.air.lebarM)? null bila wilayah tanpa lapis air
+ *  atau titik di luar wilayah. */
+export function airDi(g: Grid, lngLat: Position): boolean | null {
+  if (!g.air) return null
+  const p = pikselDi(g, lngLat)
+  if (!p) return null
+  const i = p.row * g.kepala.nx + p.col
+  if (g.laju[i] === g.kepala.luar) return null
+  return g.air[i] === 1
 }
 
 /** Kolom dan baris piksel yang memuat titik. null bila titik di luar grid. */
@@ -152,11 +186,13 @@ export interface StatTitik {
   sebaran: [number, number] | null
   /** median per epoch; kosong sampai file deret dimuat */
   deret: [number, number][]
+  /** arah tren blok (median laju paruh awal dan akhir atas piksel); null sampai file deret dimuat */
+  tren: Tren | null
 }
 
 /** Statistik blok BLOK_PIKSEL x BLOK_PIKSEL piksel di sekitar titik. */
 export function statistikTitik(g: Grid, lngLat: Position): StatTitik {
-  const kosong: StatTitik = { nBlok: 0, nPiksel: 0, memadai: false, laju: null, sigma: null, sebaran: null, deret: [] }
+  const kosong: StatTitik = { nBlok: 0, nPiksel: 0, memadai: false, laju: null, sigma: null, sebaran: null, deret: [], tren: null }
   const p = pikselDi(g, lngLat)
   if (!p) return kosong
   const { nx, ny, nodata, luar, skalaLaju, skalaDeret, epoch } = g.kepala
@@ -181,11 +217,22 @@ export function statistikTitik(g: Grid, lngLat: Position): StatTitik {
   const ukur = median(terukur.map((i) => g.sigma[i]! * skalaLaju).sort(naik))
 
   let deret: [number, number][] = []
+  let tren: Tren | null = null
   const d = g.deret
   if (d) {
     const nE = epoch.length
     deret = epoch.map((t, e) => [t, r1(median(terukur.map((i) => d[g.posisi[i]! * nE + e]!).sort(naik)) * skalaDeret)])
     if (deret[0]) deret[0][1] = 0
+    // laju paruh awal dan akhir per piksel, lalu median atas blok
+    const y = new Float64Array(nE)
+    const paroh: LajuParoh[] = []
+    for (const i of terukur) {
+      const o = g.posisi[i]! * nE
+      for (let e = 0; e < nE; e++) y[e] = d[o + e]! * skalaDeret
+      const l = lajuParoh(epoch, y)
+      if (l) paroh.push(l)
+    }
+    tren = trenMedian(paroh, epoch)
   }
   return {
     nBlok,
@@ -195,6 +242,7 @@ export function statistikTitik(g: Grid, lngLat: Position): StatTitik {
     sigma: r1(Math.sqrt((1.4826 * mad) ** 2 + ukur ** 2)),
     sebaran: [r1(nilai[0]!), r1(nilai[nilai.length - 1]!)],
     deret,
+    tren,
   }
 }
 
@@ -243,7 +291,17 @@ export async function ambilGrid(urlKepala: string): Promise<Grid | null> {
     const dasar = dasarUrl(urlKepala)
     const [a, b] = await Promise.all([fetch(dasar + kepala.berkas.laju), fetch(dasar + kepala.berkas.sigma)])
     if (!a.ok || !b.ok) return null
-    return susunGrid(kepala, bacaInt16(await a.arrayBuffer()), bacaInt16(await b.arrayBuffer()))
+    const g = susunGrid(kepala, bacaInt16(await a.arrayBuffer()), bacaInt16(await b.arrayBuffer()))
+    // lapis air kecil (sekitar 12 KB) dan opsional: gagal dimuat tidak menghentikan grid
+    if (g && kepala.berkas.air) {
+      try {
+        const r = await fetch(dasar + kepala.berkas.air)
+        if (r.ok) pasangAir(g, new Uint8Array(await r.arrayBuffer()))
+      } catch {
+        /* tanpa lapis air: laporan menulis data jaringan belum tersedia */
+      }
+    }
+    return g
   } catch (e) {
     console.warn('Grid piksel tidak termuat; aplikasi memakai rata-rata kelurahan.', e)
     return null

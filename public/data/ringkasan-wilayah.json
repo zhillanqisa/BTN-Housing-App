@@ -1,9 +1,11 @@
 {
- "dibuat": "2026-11-25",
+ "dibuat": "2026-12-11",
  "ambangCm": [
   2,
   4
  ],
+ "parohTriwulan": 14,
+ "ambangTrenCm": 1,
  "wilayah": [
   {
    "id": "semarang",
@@ -45,6 +47,40 @@
      "min2": 73.2,
      "min4": 60.4
     }
+   },
+   "paparan": {
+    "zonaHunian": {
+     "nama": "Perumahan",
+     "lapis": "rtrw",
+     "sumber": "Pola ruang RTRW Kota Semarang",
+     "skala": "1:25.000, disederhanakan sekitar 8 m",
+     "pikselTerukur": 23168,
+     "cakupan": 0.95,
+     "persenTinggi": 19,
+     "luasMin4Km2": 28.2
+    },
+    "ujiMundur": {
+     "pikselDiuji": 9435,
+     "persenTetap": 92,
+     "persenMelambat": 5,
+     "persenMempercepat": 3,
+     "lajuAwalMedian": 7.66,
+     "lajuAkhirMedian": 7.65,
+     "galatMedianCm": -1.3,
+     "galatAbsMedianCm": 1.5,
+     "galatRelatifMedian": 0.06,
+     "turunSetelahMedianCm": 28.5,
+     "persenTebakanLebihBesar": 25,
+     "periodeAwal": [
+      2020.125,
+      2023.375
+     ],
+     "periodeAkhir": [
+      2023.625,
+      2026.875
+     ]
+    },
+    "air": null
    }
   },
   {
@@ -87,6 +123,40 @@
      "min2": 12.9,
      "min4": 1.2
     }
+   },
+   "paparan": {
+    "zonaHunian": {
+     "nama": "Perumahan",
+     "lapis": "rdtr",
+     "sumber": "Rencana pola ruang RDTR DKI Jakarta 2022",
+     "skala": "1:5.000 (RDTR), disederhanakan sekitar 10 m",
+     "pikselTerukur": 45742,
+     "cakupan": 0.99,
+     "persenTinggi": 0,
+     "luasMin4Km2": 0
+    },
+    "ujiMundur": {
+     "pikselDiuji": 187,
+     "persenTetap": 29,
+     "persenMelambat": 40,
+     "persenMempercepat": 31,
+     "lajuAwalMedian": 4.56,
+     "lajuAkhirMedian": 4.43,
+     "galatMedianCm": 0.5,
+     "galatAbsMedianCm": 4.1,
+     "galatRelatifMedian": 0.25,
+     "turunSetelahMedianCm": 17.4,
+     "persenTebakanLebihBesar": 53,
+     "periodeAwal": [
+      2020.125,
+      2023.375
+     ],
+     "periodeAkhir": [
+      2023.625,
+      2026.875
+     ]
+    },
+    "air": null
    }
   },
   {
@@ -128,6 +198,44 @@
     "luasKm2": {
      "min2": 38.6,
      "min4": 35.4
+    }
+   },
+   "paparan": {
+    "zonaHunian": {
+     "nama": "Perumahan",
+     "lapis": "rdtr",
+     "sumber": "Rencana pola ruang RDTR Kota Pekalongan 2024-2044",
+     "skala": "1:5.000 (RDTR), disederhanakan sekitar 4 m",
+     "pikselTerukur": 3511,
+     "cakupan": 0.94,
+     "persenTinggi": 93,
+     "luasMin4Km2": 20.9
+    },
+    "ujiMundur": {
+     "pikselDiuji": 5531,
+     "persenTetap": 31,
+     "persenMelambat": 68,
+     "persenMempercepat": 1,
+     "lajuAwalMedian": 7.84,
+     "lajuAkhirMedian": 6.21,
+     "galatMedianCm": 5.1,
+     "galatAbsMedianCm": 5.1,
+     "galatRelatifMedian": 0.24,
+     "turunSetelahMedianCm": 21.4,
+     "persenTebakanLebihBesar": 97,
+     "periodeAwal": [
+      2020.125,
+      2023.375
+     ],
+     "periodeAkhir": [
+      2023.625,
+      2026.875
+     ]
+    },
+    "air": {
+     "tanpaMin4Km2": 3.2,
+     "persenDalamJaringan": 91,
+     "sumber": "Jaringan air minum menurut RDTR Kota Pekalongan 2024-2044 (peta rencana)"
     }
    }
   },
@@ -171,6 +279,40 @@
      "min2": 209.8,
      "min4": 147.9
     }
+   },
+   "paparan": {
+    "zonaHunian": {
+     "nama": "Kawasan Permukiman",
+     "lapis": "rtrw",
+     "sumber": "Pola ruang RTRW Provinsi Jawa Tengah 2024-2044",
+     "skala": "1:250.000 (skala provinsi)",
+     "pikselTerukur": 20821,
+     "cakupan": 0.69,
+     "persenTinggi": 59,
+     "luasMin4Km2": 78.6
+    },
+    "ujiMundur": {
+     "pikselDiuji": 23107,
+     "persenTetap": 84,
+     "persenMelambat": 2,
+     "persenMempercepat": 14,
+     "lajuAwalMedian": 6.47,
+     "lajuAkhirMedian": 6.79,
+     "galatMedianCm": -3.8,
+     "galatAbsMedianCm": 3.8,
+     "galatRelatifMedian": 0.14,
+     "turunSetelahMedianCm": 26.6,
+     "persenTebakanLebihBesar": 6,
+     "periodeAwal": [
+      2020.125,
+      2023.375
+     ],
+     "periodeAkhir": [
+      2023.625,
+      2026.875
+     ]
+    },
+    "air": null
    }
   }
  ]

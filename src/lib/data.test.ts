@@ -4,9 +4,11 @@ import { describe, expect, it } from 'vitest'
 import mentah from '../../public/data/semarang-kawasan.geojson?raw'
 import { cariKawasanDiTitik, indeksKawasan, validasiDataset } from './data'
 import { imporCSV, imporGeoJSON, parseCSV, templatCSV } from './importer'
+import { ringkasanAdaptasi } from './adaptasi'
 import { buatLaporanPdf, type KonteksPdf } from './pdf'
 import type { Position } from './types'
 import { klasifikasi } from './risk'
+import { hitungTren } from './tren'
 
 const kotak = (x: number) => ({ type: 'Polygon', coordinates: [[[x, 0], [x + 1, 0], [x + 1, 1], [x, 1], [x, 0]]] })
 const fc = (props: Record<string, unknown>[]) => ({ type: 'FeatureCollection', features: props.map((p, i) => ({ type: 'Feature', properties: p, geometry: kotak(i * 2) })) })
@@ -184,14 +186,111 @@ describe('PDF Laporan Ambles', () => {
       peta: [{ nama: 'Aluvium', warna: '#f0e18a', cincin: [kotak(p, -0.01, -0.01, 0.01, 0.01)] }],
     },
   ]
-  const buat = async (nama: string, memadai: boolean) => {
+  // peta 1 x 1 piksel: digambar setinggi 50 mm, ruang terburuk untuk kolom status di halaman 1
+  const PETA_PERSEGI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+  const buat = async (nama: string, memadai: boolean, opsi: { adaptasi?: boolean; peta?: boolean; hargaM2?: number } = {}) => {
     // kawasan tanpa data dibuat sendiri: file data bawaan belum tentu punya satu
     const k = memadai ? kawasan.find((x) => x.nama === nama)! : { ...kawasan[0]!, memadai: false, laju: null, sigma: null, sebaran: null, nPiksel: 0, deret: [] }
     const konteks = konteksDi(k.pusat)
     const kategori = klasifikasi(k.laju, k.memadai, { sedang: 2, tinggi: 4 })
-    const blob = await buatLaporanPdf({ kawasan: k, kategori, tenor: 15, thresholds: { sedang: 2, tinggi: 4 }, meta: asli.dataset.metadata, label: nama, lngLat: k.pusat, gambarPeta: null, konteks })
+    const adaptasi = opsi.adaptasi
+      ? ringkasanAdaptasi({
+          kategori, laju: k.laju, sigma: k.sigma, tenor: 15, tinggiCm: 40, luasM2: 36, hargaM2: opsi.hargaM2 ?? null, tren: k.memadai ? hitungTren(k.deret) : null, air: null,
+          fiturGeologi: { kode: 'Qa', nama: 'Aluvium' } as never, namaWilayah: asli.dataset.metadata.wilayah, titik: false,
+        })
+      : null
+    const blob = await buatLaporanPdf({
+      kawasan: k, kategori, tenor: 15, thresholds: { sedang: 2, tinggi: 4 }, meta: asli.dataset.metadata, label: nama, lngLat: k.pusat,
+      gambarPeta: opsi.peta ? PETA_PERSEGI : null, konteks, adaptasi,
+    })
     return { blob, teks: new TextDecoder('latin1').decode(await blob.arrayBuffer()) }
   }
+  it('blok Rencana Adaptasi di halaman 1, rinciannya di halaman 2; paling banyak tiga halaman', async () => {
+    const { teks } = await buat('Kaligawe', true, { adaptasi: true, peta: true })
+    expect(teks).toMatch(/\/Count [23]\b/)
+    expect(teks).toContain('Rincian Rencana Adaptasi')
+    expect(teks).toContain('CARA MENGHITUNG')
+    expect(teks).toContain('KAPAN MENINGGIKAN')
+    expect(teks).toMatch(/Turun selama 15 tahun: [\d,]+ × 15 = \d+ cm\./)
+    const rincian = teks.slice(teks.indexOf('Rincian Rencana Adaptasi'), teks.indexOf('Konteks lokasi'))
+    expect(rincian.length).toBeGreaterThan(500)
+    expect(rincian).not.toMatch(/\b(layak|tolak|aman)\b/i)
+    expect(teks).toContain('Rencana Adaptasi selama 15 tahun')
+    expect(teks).toMatch(/rumah perlu ditinggikan sekitar \d+ kali/)
+    expect(teks).toContain('Arah tren:')
+    expect(teks).toContain('YANG BISA DILAKUKAN BERSAMA WARGA SEKITAR')
+    expect(teks).toContain('TANYAKAN KE PENGEMBANG')
+    // kota tanpa data jaringan: status air tidak dicetak di PDF (arahan bagian C tidak memintanya)
+    expect(teks).not.toContain('AIR PERPIPAAN DI TITIK INI')
+    expect(teks).toContain('Informasi untuk adaptasi, bukan penolakan.')
+    // langkah berikutnya tetap di halaman 1 (versi pindah ke halaman konteks berjudul huruf besar)
+    expect(teks).toContain('(Langkah berikutnya)')
+    expect(teks).not.toContain('LANGKAH BERIKUTNYA:')
+    // kata yang dihindari: diperiksa pada teks blok baru saja (batasan lama memang menyebut "aman atau tidak aman")
+    const blok = teks.slice(teks.indexOf('Rencana Adaptasi selama'), teks.indexOf('(Langkah berikutnya)'))
+    expect(blok.length).toBeGreaterThan(500)
+    expect(blok).not.toMatch(/\b(layak|tolak|aman)\b/i)
+  })
+  it('garis waktu dilepas bila sempit; penyebab geologi selalu di rincian halaman 2', async () => {
+    const sempit = await buat('Kaligawe', true, { adaptasi: true, peta: true })
+    expect(sempit.teks).not.toContain('(Akad)')
+    // penyebab dicetak sekali, sesudah judul rincian
+    const i = sempit.teks.indexOf('Titik ini berada di Aluvium')
+    expect(i).toBeGreaterThan(sempit.teks.indexOf('Rincian Rencana Adaptasi'))
+    expect(sempit.teks.indexOf('Titik ini berada di Aluvium', i + 1)).toBe(-1)
+    expect(sempit.teks).toContain('PENYEBAB DI TITIK INI')
+  })
+  it('peta mini jaringan air di rincian bila wilayah punya datanya', async () => {
+    const k = kawasan.find((x) => x.nama === 'Kaligawe')!
+    const adaptasi = ringkasanAdaptasi({
+      kategori: 'tinggi', laju: k.laju, sigma: k.sigma, tenor: 15, tinggiCm: 40, luasM2: 48, luasDariPeta: true, hargaM2: 400_000, tren: null, air: { ada: false, lebarM: 120 }, fiturGeologi: null, titik: true,
+    })
+    const airDekat = { radiusM: 250, lebarM: 120, ruas: [{ jenis: 'transmisi' as const, titik: [[-250, 160], [250, 180]] as [number, number][] }] }
+    const blob = await buatLaporanPdf({ kawasan: k, kategori: 'tinggi', tenor: 15, thresholds: { sedang: 2, tinggi: 4 }, meta: asli.dataset.metadata, label: 'Kaligawe', lngLat: k.pusat, gambarPeta: null, adaptasi, airDekat })
+    const teks = new TextDecoder('latin1').decode(await blob.arrayBuffer())
+    expect(teks).toContain('AIR PERPIPAAN DI SEKITAR TITIK')
+    expect(teks).toContain('100 m')
+    expect(teks).toContain('Pipa transmisi \\(utama\\)')
+    expect(teks).toContain('Belum ada jaringan air minum menurut RDTR')
+    expect(teks).toContain('Luas lantai diukur dari gambar bentuk rumah di peta')
+    expect(teks).toMatch(/\/Count [23]\b/)
+    if (import.meta.env.VITE_PDF_OUT) {
+      const modul = 'node:fs'
+      const fs = (await import(/* @vite-ignore */ modul)) as { writeFileSync: (p: string, d: Uint8Array) => void }
+      fs.writeFileSync(`${import.meta.env.VITE_PDF_OUT}/contoh-air.pdf`, new Uint8Array(await blob.arrayBuffer()))
+    }
+  })
+  it('garis waktu jadwal dicetak bila ruang cukup', async () => {
+    const k = kawasan.find((x) => x.nama === 'Kaligawe')!
+    const adaptasi = ringkasanAdaptasi({
+      kategori: 'tinggi', laju: k.laju, sigma: k.sigma, tenor: 15, tinggiCm: 40, tren: null, air: { ada: true, lebarM: 120 }, fiturGeologi: null, titik: false,
+    })
+    // kaki halaman pendek (metode dan sumber singkat) dan tanpa peta: ruang cukup untuk garis waktu
+    const blob = await buatLaporanPdf({ kawasan: k, kategori: 'tinggi', tenor: 15, thresholds: { sedang: 2, tinggi: 4 }, meta: { ...asli.dataset.metadata, metode: 'Uji.', sumber: [] }, label: 'Kaligawe', lngLat: k.pusat, gambarPeta: null, adaptasi })
+    const teks = new TextDecoder('latin1').decode(await blob.arrayBuffer())
+    expect(teks).toContain('(Akad)')
+    expect(teks).toContain('menurut RDTR')
+    expect(teks).toContain('/Count 2')
+  })
+  it('biaya hanya dicetak bila harga per m² diisi; tetap dua halaman', async () => {
+    const tanpa = await buat('Kaligawe', true, { adaptasi: true, peta: true })
+    expect(tanpa.teks).not.toContain('Perkiraan biaya')
+    expect(tanpa.teks).not.toMatch(/Rp\d/)
+    const isi = await buat('Kaligawe', true, { adaptasi: true, peta: true, hargaM2: 500_000 })
+    expect(isi.teks).toContain('Perkiraan biaya')
+    // kalimat bisa terbungkus antarbaris: cek potongan yang pasti satu baris
+    expect(isi.teks).toContain('= Rp54.000.000, sekitar Rp300.000 per bulan')
+    expect(isi.teks).toMatch(/\/Count [23]\b/)
+    expect(isi.teks).toContain('(Langkah berikutnya)')
+    expect(isi.teks).not.toContain('LANGKAH BERIKUTNYA:')
+  })
+  it('tanpa data memadai: blok adaptasi tanpa jadwal, tetap dua halaman', async () => {
+    const { teks } = await buat('', false, { adaptasi: true, peta: true })
+    expect(teks).toContain('/Count 2')
+    expect(teks).toContain('rencana adaptasi tidak dihitung')
+    expect(teks).not.toMatch(/ditinggikan sekitar \d+ kali/)
+    expect(teks).not.toContain('TANYAKAN KE PENGEMBANG')
+  })
   it('dua halaman untuk kawasan kategori tinggi: laporan dan konteks lokasi', async () => {
     const { blob, teks } = await buat('Kaligawe', true)
     expect(blob.size).toBeGreaterThan(5000)
@@ -283,7 +382,7 @@ describe('PDF Laporan Ambles', () => {
     const modul = 'node:fs'
     const fs = (await import(/* @vite-ignore */ modul)) as { writeFileSync: (p: string, d: Uint8Array) => void }
     for (const [nama, memadai] of [['Kaligawe', true], ['', false]] as const) {
-      const { blob } = await buat(nama, memadai)
+      const { blob } = await buat(nama, memadai, { adaptasi: true, peta: true })
       fs.writeFileSync(`${import.meta.env.VITE_PDF_OUT}/contoh-${memadai ? 'tinggi' : 'tidak-memadai'}.pdf`, new Uint8Array(await blob.arrayBuffer()))
     }
   })

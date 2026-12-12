@@ -30,6 +30,18 @@ export const KONTAK: { email: string | null; whatsapp: string | null; instagram:
   instagram: 'subten.id',
 }
 
+/** Masukan dan saran pengguna: tombol di halaman Tentang membuka aplikasi email ke KONTAK.email. */
+export const MASUKAN = {
+  subjek: 'Masukan dan saran untuk SubTen',
+  isi: 'Halo tim SubTen,\n\nMasukan saya:\n\n\nHalaman atau lokasi yang dimaksud (bila ada):\n',
+}
+
+/** Tautan mailto untuk masukan. null bila email belum diisi. */
+export function tautanMasukan(email: string | null = KONTAK.email): string | null {
+  if (!email) return null
+  return `mailto:${email}?subject=${encodeURIComponent(MASUKAN.subjek)}&body=${encodeURIComponent(MASUKAN.isi)}`
+}
+
 export const REPO = 'https://github.com/zhillanqisa/BTN-Housing-App'
 
 export interface Mitra {

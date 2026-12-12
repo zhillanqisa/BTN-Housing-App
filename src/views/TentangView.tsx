@@ -7,6 +7,7 @@ import {
   Bank,
   Buildings,
   ChartLineDown,
+  ChatCircleText,
   CheckCircle,
   Compass,
   EnvelopeSimple,
@@ -24,7 +25,7 @@ import {
   WhatsappLogo,
 } from '@phosphor-icons/react'
 import { navigasi } from '../lib/router'
-import { ATRIBUSI, KONTAK, MITRA, PEMBIMBING, REPO, SINERGI_BTN, TIM, type Anggota } from '../lib/tentang'
+import { ATRIBUSI, KONTAK, MITRA, PEMBIMBING, REPO, SINERGI_BTN, TIM, tautanMasukan, type Anggota } from '../lib/tentang'
 import { mulaiTur } from '../lib/tur'
 import { TombolPasang } from '../components/PasangAplikasi'
 import { Button, Card, cx, Logo, Wordmark } from '../ui/primitives'
@@ -296,6 +297,39 @@ export default function TentangView() {
           </button>
         </Card>
       </section>
+
+      <KartuMasukan />
     </div>
+  )
+}
+
+/** Masukan dan saran: langsung membuka email ke tim SubTen. Tanpa email di tentang.ts, tombol belum tampil. */
+function KartuMasukan() {
+  const tautan = tautanMasukan()
+  return (
+    <Card id="masukan" className="scroll-mt-28 p-6 md:p-8">
+      <div className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
+        <div className="flex gap-4">
+          <span className="grid size-12 shrink-0 place-items-center rounded-[14px] bg-surface-2 text-accent ring-1 ring-line">
+            <ChatCircleText size={24} weight="duotone" aria-hidden="true" />
+          </span>
+          <div className="max-w-[60ch]">
+            <h2 className="text-[17px] font-bold text-ink">Masukan dan saran</h2>
+            <p className="mt-1 text-[14px] leading-relaxed text-ink-2">
+              Ada angka yang terasa janggal di lokasi Anda, bagian yang membingungkan, atau ide fitur? Kirim ke tim SubTen. Sebutkan halaman atau lokasinya supaya mudah kami periksa.
+            </p>
+          </div>
+        </div>
+        {tautan ? (
+          <a href={tautan} className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-[12px] bg-accent px-5 text-sm font-bold text-accent-ink hover:brightness-95">
+            <EnvelopeSimple size={18} weight="bold" aria-hidden="true" /> Kirim masukan lewat email
+          </a>
+        ) : (
+          <p className="shrink-0 rounded-[12px] border border-dashed border-line-2 px-4 py-3 text-[13px] text-ink-3 md:max-w-[260px]">
+            Alamat email SubTen segera dicantumkan di sini.
+          </p>
+        )}
+      </div>
+    </Card>
   )
 }

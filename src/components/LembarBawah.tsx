@@ -46,9 +46,11 @@ interface Props {
   children: ReactNode
   /** Elemen melayang tepat di atas lembar dan ikut bergerak (mis. pesan singkat). */
   melayang?: ReactNode
+  /** Turunkan lembar ke bawah layar tanpa menutupnya (mis. selama mengukur rumah di peta). */
+  sembunyi?: boolean
 }
 
-export default function LembarBawah({ label, posisi, onPosisi, onTutup, gulirRef, intipRef, kepala, children, melayang }: Props) {
+export default function LembarBawah({ label, posisi, onPosisi, onTutup, gulirRef, intipRef, kepala, children, melayang, sembunyi = false }: Props) {
   const tinggiLayar = useTinggiLayar()
   const akar = useRef<HTMLElement>(null)
   const kepalaRef = useRef<HTMLDivElement>(null)
@@ -74,7 +76,7 @@ export default function LembarBawah({ label, posisi, onPosisi, onTutup, gulirRef
     penuh: tinggiPenuh,
   }
   const offset = (p: PosisiLembar) => tinggiPenuh - terlihat[p]
-  const y = keluar || !tampil ? tinggiPenuh + 32 : (geser ?? offset(posisi))
+  const y = keluar || !tampil || sembunyi ? tinggiPenuh + 32 : (geser ?? offset(posisi))
 
   const tutup = () => {
     if (keluar) return

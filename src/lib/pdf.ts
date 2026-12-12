@@ -2,13 +2,17 @@
 // Halaman 1: status, riwayat, proyeksi, langkah. Halaman 2: konteks lokasi (pola ruang, geologi, persil).
 // jsPDF dimuat dinamis supaya tidak membebani muatan awal.
 import type { jsPDF as JsPdf } from 'jspdf'
-import { APP, batasan, LABEL_KATEGORI, TENORS, WARNA_KATEGORI } from './config'
+import type { RingkasanAdaptasi } from './adaptasi'
+import type { RuasLokal } from './jaringan'
+import type { RencanaAdaptasi } from './risk'
+import { LABEL_ARAH, rincianTren } from './tren'
+import { APP, batasan, LABEL_KATEGORI, PRINSIP, TENORS, WARNA_AIR, WARNA_KATEGORI } from './config'
 import { unduhBerkas } from './data'
 import { fmt, fmtKoordinat, fmtPeriode, fmtTanggal, slug } from './format'
 import { adalahTingkatBahaya, lapisBahaya, lapisTataRuang, type JenisLapis } from './konteks'
 import { CATATAN_PENAMPANG, LANGKAH_PERSIL, penampang as susunPenampang, RADIUS_PETA_MINI_M, SKALA_BAHAYA, SKALA_DAYA, SKALA_HUNIAN, type Penampang } from './penampang'
 import { BHUMI, penjelasanBahaya, penjelasanGeologi, penjelasanPolaRuang, penjelasanSubzona, PERSIL_CATATAN, PERSIL_RINGKAS } from './penjelasan'
-import { hitungProyeksi, kalimatProyeksi, kalimatStatus, langkahBerikutnya, teksLaju, teksProyeksi } from './risk'
+import { hitungProyeksi, kalimatProyeksi, kalimatStatus, langkahBerikutnya, teksLaju, teksProyeksi, teksRupiah } from './risk'
 import type { DatasetMeta, Kategori, Kawasan, Position, Tenor, Thresholds } from './types'
 
 export interface DataLaporanPdf {
@@ -25,6 +29,10 @@ export interface DataLaporanPdf {
   lebarBlokM?: number
   /** Kelas lapis konteks yang memuat titik (pola ruang, geologi). */
   konteks?: KonteksPdf[]
+  /** Rencana Adaptasi Tenor: ringkasan di halaman 1, rinciannya (cara hitung, kapan, tren, penyebab, air) di halaman 2. */
+  adaptasi?: RingkasanAdaptasi | null
+  /** Pipa air minum di sekitar titik (meter lokal, sudah dipotong ke radiusM) untuk peta mini. Hanya wilayah yang punya datanya. */
+  airDekat?: { ruas: RuasLokal[]; radiusM: number; lebarM: number } | null
 }
 
 /** Judul bagian dan label sumber per lapis konteks. */
@@ -102,6 +110,8 @@ export function amanWinAnsi(s: string): string {
 }
 
 const tinggiBaris = (pt: number) => pt * 0.3528 * 1.32
+
+const RUMUS_PROYEKSI = 'Rumus proyeksi: laju × tenor, dengan rentang dari ketidakpastian laju. Tren masa lalu bisa berubah.'
 
 interface Gaya {
   ukuran?: number
@@ -282,8 +292,10 @@ export async function buatLaporanPdf(d: DataLaporanPdf): Promise<Blob> {
   if (d.gambarPeta) {
     try {
       const p = doc.getImageProperties(d.gambarPeta)
-      const lebar = 72
-      const tinggi = Math.min(50, (lebar * p.height) / p.width)
+      // dengan blok Rencana Adaptasi peta dibuat lebih pendek supaya halaman 1 tetap muat; rasio gambar tetap
+      const maksTinggi = d.adaptasi ? 34 : 50
+      const tinggi = Math.min(maksTinggi, (72 * p.height) / p.width)
+      const lebar = Math.min(72, (tinggi * p.width) / p.height)
       const x = W - M - lebar
       doc.addImage(d.gambarPeta, d.gambarPeta.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG', x, yKolom, lebar, tinggi)
       doc.setDrawColor(...GARIS)
@@ -291,7 +303,7 @@ export async function buatLaporanPdf(d: DataLaporanPdf): Promise<Blob> {
       doc.rect(x, yKolom, lebar, tinggi)
       a.teks('Peta: © OpenStreetMap contributors, OpenMapTiles, OpenFreeMap', W - M, yKolom + tinggi + 2.8, { ukuran: 5.8, warna: ABU, rata: 'right' })
       yKanan = yKolom + tinggi + 4
-      lebarKiri = LEBAR - lebar - 8
+      lebarKiri = LEBAR - 72 - 8
     } catch {
       /* gambar peta tidak terbaca: lanjut tanpa peta */
     }
@@ -316,9 +328,11 @@ export async function buatLaporanPdf(d: DataLaporanPdf): Promise<Blob> {
   a.judul('Riwayat penurunan', y + 3)
   y += 5.5
   if (adaData) {
-    gambarGrafik(doc, a, k.deret, M, y, LEBAR, 28)
-    a.teks('Perpindahan kumulatif (cm). Negatif = turun.', M, y + 31.5, { ukuran: 7.3, warna: ABU })
-    y += 35
+    // dengan blok Rencana Adaptasi grafik sedikit lebih pendek supaya halaman 1 tetap muat
+    const tinggiGrafik = d.adaptasi ? 18 : 24
+    gambarGrafik(doc, a, k.deret, M, y, LEBAR, tinggiGrafik)
+    a.teks('Perpindahan kumulatif (cm). Negatif = turun.', M, y + tinggiGrafik + 3.5, { ukuran: 7.3, warna: ABU })
+    y += tinggiGrafik + 7
   } else {
     y = a.paragraf(`Riwayat tidak ditampilkan karena data satelit ${diSini} belum memadai.`, M, y + 3, LEBAR, { ukuran: 9, warna: ABU }) + 3
   }
@@ -335,15 +349,18 @@ export async function buatLaporanPdf(d: DataLaporanPdf): Promise<Blob> {
       doc.setFillColor(...(aktif ? ([226, 242, 239] as RGB) : ([244, 246, 250] as RGB)))
       doc.setDrawColor(...(aktif ? DATA : GARIS))
       doc.setLineWidth(aktif ? 0.6 : 0.3)
-      doc.roundedRect(x, y, lebarSel, 17.5, 2, 2, 'FD')
-      a.teks(`${tn} tahun${aktif ? ' (dipilih)' : ''}`, x + 4, y + 5, { ukuran: 8.3, tebal: aktif, warna: ABU })
-      a.teks(teksProyeksi(p), x + 4, y + 11.6, { ukuran: 15, tebal: true })
-      a.teks(`nilai tengah ${fmt(p.tengah)} cm`, x + 4, y + 15.6, { ukuran: 7.3, warna: ABU })
+      doc.roundedRect(x, y, lebarSel, 15.5, 2, 2, 'FD')
+      a.teks(`${tn} tahun${aktif ? ' (dipilih)' : ''}`, x + 4, y + 4.7, { ukuran: 8.3, tebal: aktif, warna: ABU })
+      a.teks(teksProyeksi(p), x + 4, y + 10.6, { ukuran: 14, tebal: true })
+      a.teks(`nilai tengah ${fmt(p.tengah)} cm`, x + 4, y + 13.9, { ukuran: 7.3, warna: ABU })
     })
-    y += 22.5
+    y += 20.5
     a.teks(kalimatProyeksi(hitungProyeksi(k.laju!, k.sigma ?? 0, tenor)), M, y, { ukuran: 10.5, tebal: true })
-    a.teks('Rumus: laju × tenor, dengan rentang dari ketidakpastian laju. Tren masa lalu bisa berubah.', M, y + 4.3, { ukuran: 7.8, warna: ABU })
-    y += 8
+    // dengan blok Rencana Adaptasi, rumus proyeksi pindah ke catatan metode di kaki halaman supaya halaman 1 muat
+    if (!d.adaptasi) {
+      a.teks(RUMUS_PROYEKSI, M, y + 4.3, { ukuran: 7.8, warna: ABU })
+      y += 8
+    } else y += 3.5
   } else {
     y = a.paragraf(`Proyeksi tidak ditampilkan karena data satelit ${diSini} belum memadai.`, M, y + 3, LEBAR, { ukuran: 9, warna: ABU }) + 3
   }
@@ -354,28 +371,49 @@ export async function buatLaporanPdf(d: DataLaporanPdf): Promise<Blob> {
   const kaki = [
     `Batasan: ${batasan(titik, lebarBlok).join(' ')}`,
     `Kategori: rendah di bawah ${fmt(t.sedang, 1)}, sedang ${fmt(t.sedang, 1)} sampai di bawah ${fmt(t.tinggi, 1)}, tinggi mulai ${fmt(t.tinggi, 1)} cm/tahun (asumsi awal).`,
-    `Metode: ${potong(meta.metode, 230)}`,
+    `Metode: ${potong(meta.metode, 230)}${d.adaptasi && adaData ? ` ${RUMUS_PROYEKSI}` : ''}`,
     `Sumber: ${meta.sumber.map((s) => s.nama).join('; ') || '-'}. Batas wilayah © OpenStreetMap contributors.`,
   ].flatMap((b) => a.bungkus(b, LEBAR, gayaKaki))
   const yKaki = H - 10 - kaki.length * tinggiBaris(6.8)
 
-  // ---- langkah berikutnya (ukuran huruf menyesuaikan ruang tersisa) ----
+  // ---- rencana adaptasi, lalu langkah berikutnya ----
+  // Halaman 1 harus tetap satu halaman. Penyebab geologi selalu di rincian halaman 2. Bila tidak muat,
+  // garis waktu jadwal dilepas; bila masih tidak muat, langkah berikutnya pindah ke awal halaman konteks.
   const { judul, butir } = langkahBerikutnya(kategori)
-  const ruang = yKaki - 4 - y
-  let ukuran = 9.5
-  for (const u of [9.5, 9, 8.5, 8, 7.5, 7]) {
-    ukuran = u
-    const total = 9 + butir.reduce((sum, b) => sum + a.bungkus(b, LEBAR - 6, { ukuran: u }).length * tinggiBaris(u) + 1.1, 0)
-    if (total <= ruang) break
+  const tinggiLangkah = (u: number) => 9 + butir.reduce((sum, b) => sum + a.bungkus(b, LEBAR - 6, { ukuran: u }).length * tinggiBaris(u) + 1.1, 0)
+  let langkahPindah = false
+  if (d.adaptasi) {
+    const ruang = yKaki - 4 - y
+    const urutan = [
+      { garisWaktu: true, penyebab: false },
+      { garisWaktu: false, penyebab: false },
+    ]
+    const tinggi = (o: (typeof urutan)[number]) => blokAdaptasi(doc, a, d.adaptasi!, y, o, false) - y + 2
+    let opsi = urutan.find((o) => tinggi(o) + tinggiLangkah(6.5) <= ruang)
+    if (!opsi) {
+      langkahPindah = true
+      opsi = urutan.find((o) => tinggi(o) <= ruang) ?? urutan[urutan.length - 1]!
+    }
+    y = blokAdaptasi(doc, a, d.adaptasi, y, opsi, true) + 2
   }
-  a.judul('Langkah berikutnya', y + 3)
-  a.teks(judul, M, y + 8.5, { ukuran: ukuran + 1, tebal: true })
-  y += 13.5
-  for (const b of butir) {
-    doc.setDrawColor(...ABU)
-    doc.setLineWidth(0.3)
-    doc.rect(M, y - ukuran * 0.27, 2.6, 2.6)
-    y = a.paragraf(b, M + 6, y, LEBAR - 6, { ukuran }) + 1.1
+
+  // ---- langkah berikutnya (ukuran huruf menyesuaikan ruang tersisa) ----
+  if (!langkahPindah) {
+    const ruang = yKaki - 4 - y
+    let ukuran = 9.5
+    for (const u of [9.5, 9, 8.5, 8, 7.5, 7, 6.5]) {
+      ukuran = u
+      if (tinggiLangkah(u) <= ruang) break
+    }
+    a.judul('Langkah berikutnya', y + 3)
+    a.teks(judul, M, y + 8.5, { ukuran: ukuran + 1, tebal: true })
+    y += 13.5
+    for (const b of butir) {
+      doc.setDrawColor(...ABU)
+      doc.setLineWidth(0.3)
+      doc.rect(M, y - ukuran * 0.27, 2.6, 2.6)
+      y = a.paragraf(b, M + 6, y, LEBAR - 6, { ukuran }) + 1.1
+    }
   }
 
   doc.setDrawColor(...GARIS)
@@ -386,9 +424,101 @@ export async function buatLaporanPdf(d: DataLaporanPdf): Promise<Blob> {
   doc.setTextColor(...ABU)
   doc.text(kaki, M, yKaki, { lineHeightFactor: 1.32 })
 
-  halamanKonteks(doc, a, d, label)
+  halamanKonteks(doc, a, d, label, langkahPindah ? { judul, butir } : null)
 
   return doc.output('blob')
+}
+
+/** Garis waktu jadwal peninggian: akad sampai lunas, rumah kecil di tiap peninggian dan tahunnya. Tinggi 10 mm. */
+function gambarGarisWaktu(doc: JsPdf, a: ReturnType<typeof alat>, r: RencanaAdaptasi, tenor: number, x: number, atas: number): void {
+  if (!r.kali || r.selangTahun == null) return
+  const x0 = x + 10
+  const x1 = x0 + 120
+  const yG = atas + 5
+  doc.setDrawColor(...GARIS)
+  doc.setLineWidth(0.9)
+  doc.line(x0, yG, x1, yG)
+  a.teks('Akad', x, yG + 1.1, { ukuran: 7, warna: ABU })
+  a.teks('Lunas', x1 + 2.5, yG + 1.1, { ukuran: 7, warna: ABU })
+  let xLalu = Number.NEGATIVE_INFINITY
+  for (let i = 1; i <= r.kali; i++) {
+    const th = Math.min(Math.round(i * r.selangTahun), tenor)
+    const xi = x0 + (th / tenor) * (x1 - x0)
+    doc.setFillColor(...MEREK.teal)
+    doc.triangle(xi - 1.9, yG - 1.8, xi, yG - 3.6, xi + 1.9, yG - 1.8, 'F')
+    doc.rect(xi - 1.4, yG - 1.8, 2.8, 1.8, 'F')
+    if (xi - xLalu >= 7) {
+      a.teks(`th ${th}`, xi, yG + 4.2, { ukuran: 6.5, warna: ABU, rata: 'center' })
+      xLalu = xi
+    }
+  }
+}
+
+/** Blok Rencana Adaptasi di halaman 1. gambar=false hanya mengukur. Kembalikan batas bawah blok. */
+function blokAdaptasi(doc: JsPdf, a: ReturnType<typeof alat>, r: RingkasanAdaptasi, atas: number, opsi: { garisWaktu: boolean; penyebab: boolean }, gambar: boolean): number {
+  /** paragraf dengan tepi atas di `top`; kembalikan tepi bawahnya */
+  const blok = (s: string, x: number, top: number, w: number, g: Gaya): number => {
+    const u = g.ukuran ?? 9.5
+    const baris = a.bungkus(s, w, g)
+    if (gambar) a.paragraf(s, x, top + u * 0.3528 * 0.9, w, g)
+    return top + baris.length * tinggiBaris(u)
+  }
+  let y = atas
+  if (gambar) a.judul(`Rencana Adaptasi selama ${r.tenor} tahun`, y + 3)
+  y += 5
+  const rr = r.rencana
+  if (r.jenis === 'lengkap' && rr) {
+    y = blok(r.kalimat, M, y, LEBAR, { ukuran: 9.5, tebal: true })
+    if (opsi.garisWaktu && rr.kali > 0) {
+      if (gambar) gambarGarisWaktu(doc, a, rr, r.tenor, M, y)
+      y += 10
+    }
+    y = blok(
+      `Dari batas atas laju ${fmt(rr.lajuJadwal, 1)} cm/tahun${rr.pakaiLajuAkhir ? ' (laju terbaru)' : ''}; ±${fmt(rr.tinggiCm)} cm adalah asumsi awal. Cara menghitung dan kapan meninggikan: halaman 2.`,
+      M,
+      y + 0.6,
+      LEBAR,
+      { ukuran: 7.3, warna: ABU },
+    )
+    // biaya hanya dari isian pengguna (tidak ada harga bawaan)
+    const b = r.biaya
+    if (b) {
+      y = blok(
+        `Perkiraan biaya dari harga isian: ${b.kali} × ${fmt(b.luasM2)} m² × ${teksRupiah(b.hargaM2)} = ${teksRupiah(b.total)}, sekitar ${teksRupiah(b.perBulan)} per bulan di samping cicilan.`,
+        M,
+        y + 0.8,
+        LEBAR,
+        { ukuran: 8 },
+      )
+    }
+  } else {
+    y = blok(r.kalimat, M, y, LEBAR, { ukuran: 9.5 })
+  }
+  // PDF memuat kalimat pertama arti tren; aplikasi memuat teks lengkap
+  if (r.tren && r.kalimatTren) y = blok(`Arah tren: ${LABEL_ARAH[r.tren.arah]}. ${rincianTren(r.tren)} ${ringkas(r.kalimatTren, 1)}`, M, y + 1.6, LEBAR, { ukuran: 8.2 })
+  if (opsi.penyebab && r.penyebab) y = blok(r.penyebab, M, y + 1.6, LEBAR, { ukuran: 8.2 })
+
+  // ikut menahan penurunan: dua kolom
+  const kol = (LEBAR - 6) / 2
+  const g: Gaya = { ukuran: 7.6 }
+  const daftar = (judulDaftar: string, butir: string[], x: number, top: number): number => {
+    if (gambar) a.teks(judulDaftar.toUpperCase(), x, top + 2.3, { ukuran: 6.5, tebal: true, warna: ABU })
+    let yy = top + 3.1
+    for (const b of butir) {
+      if (gambar) a.teks('•', x, yy + 7.6 * 0.3528 * 0.9, g)
+      yy = blok(b, x + 3, yy, kol - 3, g) + 0.3
+    }
+    return yy
+  }
+  const yA3 = y + 1.6
+  const kiri = daftar('Yang bisa dilakukan bersama warga sekitar', r.saran, M, yA3)
+  let kanan = yA3
+  if (r.tanya.length) kanan = daftar('Tanyakan ke pengembang', r.tanya, M + kol + 6, kanan)
+  // status air hanya dicetak bila wilayah punya data jaringan (selalu "menurut RDTR")
+  if (r.air.status !== 'kosong') kanan = daftar('Air perpipaan di titik ini', [r.air.kalimat], M + kol + 6, kanan + (r.tanya.length ? 0.6 : 0))
+  y = Math.max(kiri, kanan)
+  y = blok(PRINSIP, M, y + 1, LEBAR, { ukuran: 8.3, tebal: true })
+  return y
 }
 
 /** Halaman 2: konteks lokasi. Pola ruang, geologi, dan persil, dengan penjelasan untuk pembeli rumah. */
@@ -492,6 +622,64 @@ function gambarPetaMini(doc: JsPdf, a: ReturnType<typeof alat>, x: number, y: nu
     yy += 3.6
   }
   return yy
+}
+
+/** Peta mini jaringan air minum: pipa (meter lokal di sekitar titik), jangkauan ±lebarM, titik, skala 100 m, utara. */
+function gambarPetaAir(doc: JsPdf, a: ReturnType<typeof alat>, x: number, y: number, uk: number, ruas: RuasLokal[], R: number, lebarM: number): number {
+  const k = uk / (2 * R)
+  const keMm = ([e, n]: Titik): Titik => [x + (e + R) * k, y + (R - n) * k]
+  const [px, py] = keMm([0, 0])
+  doc.setFillColor(243, 243, 246)
+  doc.rect(x, y, uk, uk, 'F')
+  // jangkauan
+  doc.setFillColor(222, 239, 236)
+  doc.circle(px, py, lebarM * k, 'F')
+  doc.setDrawColor(...MEREK.teal)
+  doc.setLineWidth(0.3)
+  doc.setLineDashPattern([0.9, 0.7], 0)
+  doc.circle(px, py, lebarM * k, 'S')
+  doc.setLineDashPattern([], 0)
+  // pipa: pembagi dulu, utama di atasnya; tiap garis diberi tepi putih supaya terbaca di atas jangkauan
+  doc.setLineCap('round')
+  doc.setLineJoin('round')
+  for (const jenis of ['distribusi', 'transmisi'] as const) {
+    const tebal = jenis === 'transmisi' ? 0.9 : 0.5
+    for (const [warna, w] of [[[255, 255, 255] as RGB, tebal + 0.5], [rgb(WARNA_AIR[jenis]), tebal]] as const) {
+      doc.setDrawColor(...warna)
+      doc.setLineWidth(w)
+      for (const rs of ruas) {
+        if (rs.jenis !== jenis || rs.titik.length < 2) continue
+        const mm = rs.titik.map(keMm)
+        const seg = mm.slice(1).map((p, i): [number, number] => [p[0] - mm[i]![0], p[1] - mm[i]![1]])
+        doc.lines(seg, mm[0]![0], mm[0]![1], [1, 1], 'S', false)
+      }
+    }
+  }
+  doc.setLineCap('butt')
+  doc.setLineJoin('miter')
+  doc.setDrawColor(...GARIS)
+  doc.setLineWidth(0.3)
+  doc.rect(x, y, uk, uk)
+  // penanda titik
+  doc.setFillColor(255, 255, 255)
+  doc.circle(px, py, 2.2, 'F')
+  doc.setFillColor(...TINTA)
+  doc.circle(px, py, 1.4, 'F')
+  // skala 100 m
+  const p100 = 100 * k
+  doc.setFillColor(255, 255, 255)
+  doc.roundedRect(x + 1.5, y + uk - 6.2, p100 + 4, 4.7, 1, 1, 'F')
+  doc.setFillColor(...TINTA)
+  doc.rect(x + 3.5, y + uk - 3, p100, 0.8, 'F')
+  a.teks('100 m', x + 3.5, y + uk - 3.6, { ukuran: 5.8, tebal: true })
+  // utara, di atas kotak putih supaya tidak tertimpa pipa
+  doc.setFillColor(255, 255, 255)
+  doc.roundedRect(x + uk - 7, y + 1.2, 6, 8.8, 1, 1, 'F')
+  doc.setFillColor(...TINTA)
+  doc.triangle(x + uk - 4, y + 2.2, x + uk - 5.6, y + 6.2, x + uk - 2.4, y + 6.2, 'F')
+  a.teks('U', x + uk - 4, y + 9, { ukuran: 6, tebal: true, rata: 'center' })
+  if (!ruas.length) a.teks(`Tidak ada pipa dalam ${R} m`, x + uk / 2, y + uk / 2 + 6, { ukuran: 6.5, warna: ABU, rata: 'center' })
+  return y + uk
 }
 
 /** Skala tiga tingkat; tingkat aktif diisi tinta, atau kuning bila perlu diwaspadai. */
@@ -607,7 +795,7 @@ function gambarLangkah(doc: JsPdf, a: ReturnType<typeof alat>, x: number, y: num
 }
 
 /** Halaman 2: konteks lokasi. Pola ruang, geologi, dan persil, dengan visual dan penjelasan untuk pembeli rumah. */
-function halamanKonteks(doc: JsPdf, a: ReturnType<typeof alat>, d: DataLaporanPdf, label: string): void {
+function halamanKonteks(doc: JsPdf, a: ReturnType<typeof alat>, d: DataLaporanPdf, label: string, langkah: { judul: string; butir: string[] } | null = null): void {
   doc.addPage()
   const kepala = () => {
     gambarLogo(doc, M, 12.6, 8.4)
@@ -663,6 +851,70 @@ function halamanKonteks(doc: JsPdf, a: ReturnType<typeof alat>, d: DataLaporanPd
     doc.setLineWidth(0.3)
     doc.line(M, y, W - M, y)
     y += 5.5
+  }
+
+  // langkah berikutnya yang tidak muat di halaman 1 (blok Rencana Adaptasi lebih dulu di sana)
+  if (langkah) {
+    periksa(`Langkah berikutnya: ${langkah.judul}`, langkah.butir)
+    garisPemisah()
+  }
+
+  // ---- rincian Rencana Adaptasi: yang di aplikasi dibuat ringkas ----
+  const r = d.adaptasi
+  const adaAir = !!r && r.air.status !== 'kosong'
+  if (r && (r.rincian.length || r.kapan || r.kalimatTren || r.penyebab || adaAir)) {
+    pastikan(30)
+    a.teks('Rincian Rencana Adaptasi', M, y, { ukuran: 15, tebal: true })
+    y = a.paragraf('Cara angka di halaman 1 dihitung, dan apa yang bisa dilakukan. Asumsi (tinggi sekali peninggian, luas, harga) bisa diubah di aplikasi.', M, y + 5.5, LEBAR, { ukuran: 8.5, warna: ABU }) + 3
+    if (r.rincian.length) {
+      const gaya: Gaya = { ukuran: 8.3 }
+      const butir = r.luasDariPeta ? [...r.rincian, 'Luas lantai diukur dari gambar bentuk rumah di peta (lantai dasar, dilihat dari atas).'] : r.rincian
+      const tinggi = 4 + butir.reduce((s, b) => s + a.bungkus(b, LEBAR - 6, gaya).length * tinggiBaris(8.3) + 0.8, 0)
+      pastikan(tinggi + 2)
+      a.teks('CARA MENGHITUNG', M, y, { ukuran: 7, tebal: true, warna: ABU })
+      y += 4
+      butir.forEach((b, i) => {
+        a.teks(`${i + 1}.`, M, y, { ...gaya, tebal: true })
+        y = a.paragraf(b, M + 6, y, LEBAR - 6, gaya) + 0.8
+      })
+      y += 0.8
+    }
+    if (r.kapan) sub('Kapan meninggikan', r.kapan)
+    if (r.tren && r.kalimatTren) sub(`Arah tren: ${LABEL_ARAH[r.tren.arah]}`, `${rincianTren(r.tren)} ${r.kalimatTren}`)
+    if (r.penyebab) sub('Penyebab di titik ini', r.penyebab)
+    if (adaAir) {
+      const ad = d.airDekat
+      if (ad) {
+        const PETA_AIR = 38
+        pastikan(PETA_AIR + 10)
+        a.teks('AIR PERPIPAAN DI SEKITAR TITIK', M, y, { ukuran: 7, tebal: true, warna: ABU })
+        const yAwal = y + 2.5
+        const yKiri = gambarPetaAir(doc, a, M, yAwal, PETA_AIR, ad.ruas, ad.radiusM, ad.lebarM)
+        const xK = M + PETA_AIR + 6
+        const wK = LEBAR - PETA_AIR - 6
+        let yK = a.paragraf(r.air.kalimat, xK, yAwal + 3, wK, { ukuran: 8.5 }) + 1.5
+        const legenda: [RGB, number, string][] = [
+          [rgb(WARNA_AIR.transmisi), 0.9, 'Pipa transmisi (utama)'],
+          [rgb(WARNA_AIR.distribusi), 0.5, 'Pipa distribusi (pembagi)'],
+        ]
+        for (const [w, tebal, t] of legenda) {
+          doc.setDrawColor(...w)
+          doc.setLineWidth(tebal)
+          doc.line(xK, yK - 1, xK + 6, yK - 1)
+          a.teks(t, xK + 8, yK, { ukuran: 7.5 })
+          yK += 3.8
+        }
+        doc.setDrawColor(...MEREK.teal)
+        doc.setLineWidth(0.35)
+        doc.setLineDashPattern([0.8, 0.6], 0)
+        doc.circle(xK + 3, yK - 1.2, 1.6, 'S')
+        doc.setLineDashPattern([], 0)
+        a.teks(`Jangkauan ±${fmt(ad.lebarM)} m dari titik`, xK + 8, yK, { ukuran: 7.5 })
+        yK = a.paragraf('Peta rencana RDTR: ruas di peta bisa belum dibangun. Tanyakan ke PDAM setempat sebelum akad.', xK, yK + 4, wK, { ukuran: 7.3, warna: ABU })
+        y = Math.max(yKiri, yK) + 3
+      } else sub('Air perpipaan di titik ini', r.air.kalimat)
+    }
+    garisPemisah()
   }
 
   a.teks('Konteks lokasi', M, y, { ukuran: 15, tebal: true })

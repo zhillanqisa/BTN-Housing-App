@@ -1,12 +1,14 @@
 // Laporan Ambles: satu halaman per lokasi.
-// Status -> Riwayat -> Proyeksi Tenor -> Langkah berikutnya -> Sumber dan batasan.
+// Status -> Riwayat -> Proyeksi Tenor -> Rencana Adaptasi -> Konteks -> Langkah berikutnya -> Sumber dan batasan.
 // Bila dataset punya grid, angkanya dari blok piksel di sekitar titik; bila tidak, rata-rata kelurahan.
 // Logika dan bagian isi di sini dipakai bersama panel desktop dan lembar ponsel (LaporanMobile).
 import { useState, type ReactNode } from 'react'
 import { ArrowSquareOut, Check, CircleNotch, DownloadSimple, LinkSimple, MapPin, Scales, X } from '@phosphor-icons/react'
-import { batasan, MAKS_BANDING, PRINSIP, TENORS } from '../lib/config'
+import { ringkasanAdaptasi } from '../lib/adaptasi'
+import { batasan, MAKS_BANDING, PRINSIP, RADIUS_PETA_AIR_M, TENORS } from '../lib/config'
 import { fmt, fmtKoordinat, fmtPeriode } from '../lib/format'
 import { lebarBlokM } from '../lib/grid'
+import { ruasDekat } from '../lib/jaringan'
 import { adalahTingkatBahaya, JENIS_LAPIS, KODE_ALUVIUM, konteksDi, LABEL_LAPIS, lapisBahaya, lapisTataRuang, statFitur, type FiturKonteks, type JenisLapis, type LapisKonteks } from '../lib/konteks'
 import { kunciTitik, LABEL_TITIK } from '../lib/lokasi'
 import { polygonsOf } from '../lib/geo'
@@ -18,6 +20,7 @@ import { jembatanPeta, useApp, useBacaan } from '../lib/store'
 import type { Kategori, Position } from '../lib/types'
 import { Button, IconButton, JudulBagian, KategoriBadge, Notice, Segmented, Skeleton } from '../ui/primitives'
 import HistoryChart from './HistoryChart'
+import { IsiRencanaAdaptasi, RingkasAdaptasi } from './RencanaAdaptasi'
 import TenorVisual from './TenorVisual'
 import { LangkahBernomor, PenampangTanah, StripSkala } from './VisualKonteks'
 
@@ -94,6 +97,23 @@ export function useLaporan() {
           },
         ]
       })
+      // Rencana Adaptasi dengan isian pengguna saat ini (tenor, tinggi sekali peninggian, luas, harga per m²)
+      const adaptasi = ringkasanAdaptasi({
+        kategori,
+        laju: lajuTerukur,
+        sigma: k.sigma,
+        tenor,
+        tinggiCm: useApp.getState().tinggiPeninggian,
+        luasM2: useApp.getState().luasLantai,
+        hargaM2: useApp.getState().hargaM2,
+        luasDariPeta: !!useApp.getState().bentukRumah,
+        tren: bacaan?.tren ?? null,
+        air: bacaan?.air ?? null,
+        fiturGeologi: konteksDi(konteks.geologi, selection.lngLat),
+        lapisGeologi: konteks.geologi,
+        namaWilayah: meta.wilayah,
+        titik,
+      })
       await unduhLaporanPdf({
         kawasan: k,
         kategori,
@@ -106,6 +126,8 @@ export function useLaporan() {
         titik,
         lebarBlokM: lebarBlok,
         konteks: konteksPdf,
+        adaptasi,
+        airDekat: await airDiSekitar(bacaan?.air ?? null, selection.lngLat),
       })
     } catch {
       kabari('PDF gagal dibuat. Coba lagi.')
@@ -194,6 +216,15 @@ export function Langkah({ kategori, judul = true }: { kategori: Kategori; judul?
 }
 
 /** Bacaan geologi terhadap angka yang terukur: Aluvium (Qa) atau satuan batuan lain. */
+/** Pipa air minum di sekitar titik untuk peta mini PDF. Garis dimuat dulu bila belum; null bila wilayah tanpa datanya. */
+async function airDiSekitar(air: { lebarM: number } | null, lngLat: Position) {
+  if (!air || !useApp.getState().grid?.kepala.berkas.airGaris) return null
+  await useApp.getState().muatGarisAir()
+  const garis = useApp.getState().garisAir
+  if (!garis) return null
+  return { ruas: ruasDekat(garis, lngLat, RADIUS_PETA_AIR_M), radiusM: RADIUS_PETA_AIR_M, lebarM: air.lebarM }
+}
+
 function kalimatGeologi(kode: string, laju: number | null): string | null {
   if (laju == null || !kode) return null
   if (kode === KODE_ALUVIUM) {
@@ -487,6 +518,11 @@ export default function ReportPanel() {
                   {k.sebaran ? `, antarpiksel ${fmt(Math.max(0, k.sebaran[0]), 1)} sampai ${fmt(Math.max(0, k.sebaran[1]), 1)} cm/tahun` : ''}. Rata-rata Kelurahan {kel.nama}: {rataKelurahan}.
                 </p>
               )}
+              <RingkasAdaptasi
+                L={L}
+                className="mt-3"
+                onLihat={() => document.querySelector('[data-tur="lap-adaptasi"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              />
             </div>
 
             {adaData ? (
@@ -521,6 +557,21 @@ export default function ReportPanel() {
                 {titik && ` Sebagai konteks, rata-rata Kelurahan ${kel.nama}: ${rataKelurahan}. Itu rata-rata kawasan, bukan angka di titik ini.`}
               </Notice>
             )}
+
+            <div data-tur="lap-adaptasi" className="scroll-mt-3 border-t border-line pt-4">
+              <JudulBagian
+                kanan={
+                  adaData ? (
+                    <Segmented label="Tenor KPR" ukuran="sm" nilai={tenor} onUbah={setTenor} opsi={TENORS.map((t) => ({ nilai: t, label: `${t} th` }))} />
+                  ) : undefined
+                }
+              >
+                Rencana Adaptasi
+              </JudulBagian>
+              <div className="mt-3">
+                <IsiRencanaAdaptasi L={L} />
+              </div>
+            </div>
 
             <KonteksLokasi lngLat={selection.lngLat} laju={adaData ? k.laju : null} />
 

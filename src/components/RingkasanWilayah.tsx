@@ -1,50 +1,15 @@
 // Perbandingan antarwilayah di Dashboard: satu kartu per wilayah dari public/data/ringkasan-wilayah.json
 // (ditulis scripts/ringkasan-wilayah.mjs). Kartu wilayah aktif ditandai; klik kartu lain memuat wilayah itu.
-import { useEffect, useState } from 'react'
 import { fmt } from '../lib/format'
+import { useRingkasan } from '../lib/ringkasan'
 import { useApp } from '../lib/store'
-import { adalahIdWilayah, urlRingkasan, wilayahById, type IdWilayah } from '../lib/wilayah'
+import { wilayahById } from '../lib/wilayah'
 import { Card, cx, JudulBagian, Skeleton } from '../ui/primitives'
-
-interface BarisRingkasan {
-  id: IdWilayah
-  status: 'olahan' | 'belum'
-  nama?: string
-  periode?: [string, string] | null
-  lulusGerbang?: boolean | null
-  nKelurahan?: number
-  nKelurahanMemadai?: number
-  nKelurahanTinggi?: number
-  tercepat?: { nama: string; kecamatan: string; laju: number }[]
-  piksel?: { persenTerukur: number; p95: number | null; maks: number | null; luasKm2: { min2: number | null; min4: number | null } }
-}
-
-let simpanan: Promise<BarisRingkasan[] | null> | null = null
-
-function ambilRingkasan(): Promise<BarisRingkasan[] | null> {
-  simpanan ??= fetch(urlRingkasan())
-    .then((r) => (r.ok ? r.json() : null))
-    .then((j: { wilayah?: BarisRingkasan[] } | null) => (Array.isArray(j?.wilayah) ? j.wilayah.filter((w) => adalahIdWilayah(w.id)) : null))
-    .catch(() => null)
-  // gagal tidak disimpan: kunjungan berikutnya mencoba lagi
-  void simpanan.then((h) => {
-    if (!h) simpanan = null
-  })
-  return simpanan
-}
 
 export default function RingkasanWilayah() {
   const wilayah = useApp((s) => s.wilayah)
   const pilihWilayah = useApp((s) => s.pilihWilayah)
-  const [data, setData] = useState<BarisRingkasan[] | null | undefined>(undefined)
-
-  useEffect(() => {
-    let hidup = true
-    void ambilRingkasan().then((d) => hidup && setData(d))
-    return () => {
-      hidup = false
-    }
-  }, [])
+  const data = useRingkasan()
 
   if (data === null) return null
   return (

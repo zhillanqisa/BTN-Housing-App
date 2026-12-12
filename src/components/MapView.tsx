@@ -6,18 +6,21 @@ import { Map as PetaGL, Marker, Popup, setWorkerUrl, type GeoJSONSource, type Im
 import type { ExpressionSpecification, GeoJSONSourceSpecification, StyleSpecification } from '@maplibre/maplibre-gl-style-spec'
 // MapLibre v6 memuat worker dari file terpisah; Vite membundelnya lewat ?worker&url.
 import urlPekerja from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
-import { LABEL_KATEGORI, LAJU_BINS, MAP, RAMP, WARNA_KATEGORI } from '../lib/config'
+import { LABEL_KATEGORI, LAJU_BINS, MAP, RAMP, UKUR_ZOOM, UKUR_ZOOM_MAKS, WARNA_AIR, WARNA_KATEGORI } from '../lib/config'
 import { geojsonPeta } from '../lib/data'
 import { fmt } from '../lib/format'
 import { mergeBBox, polygonsOf } from '../lib/geo'
 import { batasBlok, lukisGrid, nilaiDi, type Grid, type RGBA } from '../lib/grid'
+import { geojsonAir, lukisTanpaAir, type RuasAir } from '../lib/jaringan'
 import { JENIS_LAPIS, konteksDi, LABEL_LAPIS, lapisBahaya, type JenisLapis, type LapisKonteks } from '../lib/konteks'
 import { geserAtasPx, layarKecil, PECAHAN_SEDANG } from '../lib/layar'
 import { binLaju, klasifikasi } from '../lib/risk'
 import { jembatanPeta, kawasanById, useApp } from '../lib/store'
+import { cincinBangunan } from '../lib/ukur'
 import { wilayahById, wilayahDiTitik } from '../lib/wilayah'
 import type { BBox, Kawasan, ModePeta, Position, Tema, Thresholds } from '../lib/types'
 import { Notice } from '../ui/primitives'
+import PanelUkur from './UkurLuas'
 
 setWorkerUrl(urlPekerja)
 
@@ -52,7 +55,18 @@ const SRC_DEM = 'pa-dem'
 const SRC_DEM_3D = 'pa-dem-3d'
 const L_RELIEF = 'pa-relief'
 const EKSAGERASI_3D = 1.6
-const OPASITAS_GRID = { biasa: { light: 0.76, dark: 0.82 }, konteks: { light: 0.3, dark: 0.34 } }
+const OPASITAS_GRID = { biasa: { light: 0.76, dark: 0.82 }, konteks: { light: 0.3, dark: 0.34 }, ukur: { light: 0.14, dark: 0.18 } }
+// Jaringan air minum menurut RDTR (A3): garis pipa dan sel yang turun cepat tanpa jaringan dalam jangkauan
+const SRC_AIR_GARIS = 'pa-air-garis'
+const L_AIR_SELUBUNG = 'pa-air-selubung'
+const L_AIR_GARIS = 'pa-air-garis'
+const SRC_AIR_TANPA = 'pa-air-tanpa'
+const L_AIR_TANPA = 'pa-air-tanpa'
+// Ukur luas rumah: bentuk yang sedang digambar atau hasil ukur terakhir
+const SRC_UKUR = 'pa-ukur'
+const L_UKUR_ISI = 'pa-ukur-isi'
+const L_UKUR_GARIS = 'pa-ukur-garis'
+const L_UKUR_TITIK = 'pa-ukur-titik'
 
 const ekspr = (e: unknown) => e as ExpressionSpecification
 const KOSONG = { type: 'FeatureCollection' as const, features: [] }
@@ -198,9 +212,114 @@ interface Ringkas {
   tigaD: boolean
   konteks: Partial<Record<JenisLapis, LapisKonteks>>
   lapisKonteks: JenisLapis | null
+  lapisAir: boolean
+  garisAir: RuasAir[] | null
+  ukur: { titik: Position[] } | null
 }
 
-const opasitasGrid = (s: Ringkas) => OPASITAS_GRID[s.lapisKonteks ? 'konteks' : 'biasa'][s.tema]
+/** Lapis air tampil hanya bila dinyalakan dan grid wilayah punya data jaringan. */
+const airTampil = (s: Ringkas) => s.lapisAir && !!s.grid?.air
+// saat mengukur rumah, piksel dibuat sangat tipis supaya bentuk bangunan peta dasar terlihat
+const opasitasGrid = (s: Ringkas) => OPASITAS_GRID[s.ukur ? 'ukur' : s.lapisKonteks || airTampil(s) ? 'konteks' : 'biasa'][s.tema]
+
+/** Sel yang turun cepat tanpa jaringan air sebagai PNG (data URL), sejajar dengan grid laju. */
+function gambarTanpaAir(grid: Grid, ambang: number): string {
+  const { nx, ny } = grid.kepala
+  const c = document.createElement('canvas')
+  c.width = nx
+  c.height = ny
+  c.getContext('2d')!.putImageData(new ImageData(lukisTanpaAir(grid, ambang, rgba(WARNA_AIR.tanpa, 235)), nx, ny), 0, 0)
+  return c.toDataURL('image/png')
+}
+
+// gambar dan data lapis air yang terakhir dipasang (berganti saat pindah wilayah atau ambang)
+let kunciTanpaAir: { grid: Grid; ambang: number } | null = null
+let dataGarisAir: RuasAir[] | null | undefined
+
+/** Lapis jaringan air: pasang sumber bila perlu, perbarui datanya, atur tampil. Aman dipanggil berulang. */
+function terapkanAir(map: PetaGL, s: Ringkas): void {
+  if (!map.getLayer(L_ISI)) return
+  const gelap = s.tema === 'dark'
+  const tampil = airTampil(s)
+  const simbolPertama = (map.getStyle().layers ?? []).find((l) => l.type === 'symbol')?.id
+  // sel turun cepat tanpa jaringan: di atas piksel laju, di bawah garis pipa
+  if (tampil && s.grid) {
+    const src = map.getSource(SRC_AIR_TANPA) as ImageSource | undefined
+    const baru = !kunciTanpaAir || kunciTanpaAir.grid !== s.grid || kunciTanpaAir.ambang !== s.thresholds.tinggi
+    if (!src) map.addSource(SRC_AIR_TANPA, { type: 'image', url: gambarTanpaAir(s.grid, s.thresholds.tinggi), coordinates: sudutGrid(s.grid) })
+    else if (baru) src.updateImage({ url: gambarTanpaAir(s.grid, s.thresholds.tinggi), coordinates: sudutGrid(s.grid) })
+    kunciTanpaAir = { grid: s.grid, ambang: s.thresholds.tinggi }
+    if (!map.getLayer(L_AIR_TANPA)) {
+      map.addLayer({ id: L_AIR_TANPA, type: 'raster', source: SRC_AIR_TANPA, paint: { 'raster-resampling': 'nearest', 'raster-opacity': 0.88, 'raster-fade-duration': 0 } }, L_ISI)
+    }
+  }
+  if (!map.getSource(SRC_AIR_GARIS)) {
+    map.addSource(SRC_AIR_GARIS, { type: 'geojson', data: KOSONG })
+    dataGarisAir = undefined
+  }
+  if (dataGarisAir !== s.garisAir) {
+    ;(map.getSource(SRC_AIR_GARIS) as GeoJSONSource).setData(geojsonAir(s.garisAir) as never)
+    dataGarisAir = s.garisAir
+  }
+  const utama = ['==', ['get', 'jenis'], 'transmisi']
+  if (!map.getLayer(L_AIR_SELUBUNG)) {
+    map.addLayer(
+      {
+        id: L_AIR_SELUBUNG,
+        type: 'line',
+        source: SRC_AIR_GARIS,
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: {
+          'line-color': gelap ? '#0b1220' : '#ffffff',
+          'line-opacity': 0.85,
+          'line-width': ekspr(['interpolate', ['linear'], ['zoom'], 11, ['case', utama, 2.6, 1.4], 16, ['case', utama, 7, 4.2]]),
+        },
+      },
+      simbolPertama,
+    )
+  }
+  if (!map.getLayer(L_AIR_GARIS)) {
+    map.addLayer(
+      {
+        id: L_AIR_GARIS,
+        type: 'line',
+        source: SRC_AIR_GARIS,
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: {
+          'line-color': ekspr(['case', utama, WARNA_AIR.transmisi, WARNA_AIR.distribusi]),
+          'line-width': ekspr(['interpolate', ['linear'], ['zoom'], 11, ['case', utama, 1.3, 0.6], 16, ['case', utama, 4, 2.2]]),
+        },
+      },
+      simbolPertama,
+    )
+  }
+  const v = tampil ? 'visible' : 'none'
+  for (const l of [L_AIR_SELUBUNG, L_AIR_GARIS, L_AIR_TANPA]) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', v)
+  if (map.getLayer(L_GRID)) map.setPaintProperty(L_GRID, 'raster-opacity', opasitasGrid(s))
+}
+
+/** Bentuk ukur sebagai GeoJSON: poligon (minimal tiga sudut), garis tepi, dan titik sudut. */
+function geojsonUkur(titik: Position[], menggambar: boolean) {
+  const fitur: object[] = []
+  if (titik.length >= 3) fitur.push({ type: 'Feature', properties: { jenis: 'isi' }, geometry: { type: 'Polygon', coordinates: [[...titik, titik[0]!]] } })
+  if (titik.length >= 2) {
+    const tepi = titik.length >= 3 ? [...titik, titik[0]!] : titik
+    fitur.push({ type: 'Feature', properties: { jenis: 'tepi' }, geometry: { type: 'LineString', coordinates: tepi } })
+  }
+  if (menggambar) for (const p of titik) fitur.push({ type: 'Feature', properties: { jenis: 'sudut' }, geometry: { type: 'Point', coordinates: p } })
+  return { type: 'FeatureCollection' as const, features: fitur }
+}
+
+/** Bentuk bangunan peta dasar (OpenStreetMap) yang diketuk. null bila tidak ada bangunan di sana. */
+function bangunanDi(map: PetaGL, titikLayar: { x: number; y: number }, di: Position): Position[] | null {
+  const ids = (map.getStyle().layers ?? []).filter((l) => 'source-layer' in l && l['source-layer'] === 'building' && map.getLayer(l.id)).map((l) => l.id)
+  if (!ids.length) return null
+  for (const f of map.queryRenderedFeatures([titikLayar.x, titikLayar.y], { layers: ids })) {
+    const c = cincinBangunan(f.geometry as { type: string; coordinates?: unknown }, di)
+    if (c) return c
+  }
+  return null
+}
 
 // data terakhir yang dipasang ke tiap sumber lapis konteks (berganti saat pindah wilayah)
 const dataKonteks = new Map<string, unknown>()
@@ -280,7 +399,8 @@ function terapkanKonteks(map: PetaGL, s: Ringkas): void {
 
 function opasitasRedup(s: Ringkas): number {
   const gelap = s.tema === 'dark'
-  if (s.lapisKonteks) return gelap ? 0.18 : 0.1
+  if (s.ukur) return 0
+  if (s.lapisKonteks || airTampil(s)) return gelap ? 0.18 : 0.1
   return gelap ? 0.42 : 0.26
 }
 
@@ -415,6 +535,31 @@ function pasang(map: PetaGL, s: Ringkas): void {
   if (!map.getLayer(L_BLOK)) {
     map.addLayer({ id: L_BLOK, type: 'line', source: SRC_BLOK, layout: { 'line-join': 'round' }, paint: { 'line-color': aksen(gelap), 'line-width': 2.8 } }, simbolPertama)
   }
+  terapkanAir(map, s)
+  // bentuk ukur rumah: paling atas, di atas label, supaya sudutnya selalu terlihat saat digambar
+  if (!map.getSource(SRC_UKUR)) map.addSource(SRC_UKUR, { type: 'geojson', data: KOSONG })
+  if (!map.getLayer(L_UKUR_ISI)) {
+    map.addLayer({ id: L_UKUR_ISI, type: 'fill', source: SRC_UKUR, filter: ['==', ['get', 'jenis'], 'isi'], paint: { 'fill-color': aksen(gelap), 'fill-opacity': 0.28 } })
+  }
+  if (!map.getLayer(L_UKUR_GARIS)) {
+    map.addLayer({
+      id: L_UKUR_GARIS,
+      type: 'line',
+      source: SRC_UKUR,
+      filter: ['==', ['get', 'jenis'], 'tepi'],
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': aksen(gelap), 'line-width': 3 },
+    })
+  }
+  if (!map.getLayer(L_UKUR_TITIK)) {
+    map.addLayer({
+      id: L_UKUR_TITIK,
+      type: 'circle',
+      source: SRC_UKUR,
+      filter: ['==', ['get', 'jenis'], 'sudut'],
+      paint: { 'circle-radius': 6, 'circle-color': '#ffffff', 'circle-stroke-color': aksen(gelap), 'circle-stroke-width': 3 },
+    })
+  }
 }
 
 /** Medan dan langit untuk tampilan 3D. Di 2D medan dimatikan: peta datar lebih tajam dan ringan. */
@@ -470,6 +615,12 @@ export default function MapView({ aktif }: { aktif: boolean }) {
   const konteks = useApp((s) => s.konteks)
   const lapisKonteks = useApp((s) => s.lapisKonteks)
   const wilayah = useApp((s) => s.wilayah)
+  const lapisAir = useApp((s) => s.lapisAir)
+  const garisAir = useApp((s) => s.garisAir)
+  const ukur = useApp((s) => s.ukur)
+  const bentukRumah = useApp((s) => s.bentukRumah)
+  const fokusPeta = useApp((s) => s.fokusPeta)
+  const mengukur = !!ukur
 
   // ---------- inisialisasi (sekali) ----------
   useEffect(() => {
@@ -537,6 +688,12 @@ export default function MapView({ aktif }: { aktif: boolean }) {
       if (!f) return
       const p = f.properties as { id: string; nama: string; kecamatan: string; laju: number; memadai: boolean }
       const st = useApp.getState()
+      // saat mengukur rumah, tooltip menutupi atap yang sedang digambar
+      if (st.ukur) {
+        if (idSorot !== null || kunciSorot) lepas()
+        map.getCanvas().style.cursor = 'crosshair'
+        return
+      }
       const piksel = st.grid ? nilaiDi(st.grid, [e.lngLat.lng, e.lngLat.lat]) : null
       if (idSorot !== p.id) {
         if (idSorot !== null) map.setFeatureState({ source: SRC, id: idSorot }, { hover: false })
@@ -590,6 +747,23 @@ export default function MapView({ aktif }: { aktif: boolean }) {
     map.on('click', (e) => {
       const st = useApp.getState()
       const p: Position = [e.lngLat.lng, e.lngLat.lat]
+      // mode ukur: ketukan pertama mencoba bentuk bangunan peta dasar, sisanya menambah sudut
+      if (st.ukur) {
+        const u = st.ukur
+        if (!u.manual && (!u.titik.length || u.dariBangunan)) {
+          const b = bangunanDi(map, e.point, p)
+          if (b) {
+            st.setTitikUkur(b, true)
+            return
+          }
+          if (u.dariBangunan) {
+            st.setTitikUkur([p])
+            return
+          }
+        }
+        st.setTitikUkur([...u.titik, p])
+        return
+      }
       // klik di wilayah lain: pindah wilayah dulu, lalu pilih titiknya
       const w = wilayahDiTitik(p)
       if (w && w.id !== st.wilayah) void st.pilihWilayah(w.id).then(() => useApp.getState().pilihTitik(p, 'peta'))
@@ -701,11 +875,52 @@ export default function MapView({ aktif }: { aktif: boolean }) {
     map.easeTo({ pitch: tigaD ? MAP.pitch : 0, duration: 600 })
   }, [tigaD, gayaKe])
 
-  // ---------- lapis konteks ----------
+  // ---------- lapis konteks dan jaringan air ----------
   useEffect(() => {
     const map = peta.current
-    if (map) terapkanKonteks(map, useApp.getState())
-  }, [konteks, lapisKonteks, tema, gayaKe])
+    if (!map) return
+    const s = useApp.getState()
+    terapkanKonteks(map, s)
+    terapkanAir(map, s)
+  }, [konteks, lapisKonteks, lapisAir, garisAir, grid, thresholds, tema, gayaKe])
+
+  // ---------- "Lihat di peta" dari laporan: dekatkan ke titik supaya lapis di sekitarnya terbaca ----------
+  useEffect(() => {
+    const map = peta.current
+    const pusat = useApp.getState().selection?.lngLat
+    if (!map || !fokusPeta || !pusat) return
+    map.flyTo({ center: pusat, zoom: 15.6, padding: bantalan(), duration: 1100 })
+  }, [fokusPeta])
+
+  // ---------- ukur luas rumah: bentuk yang digambar atau hasil terakhir ----------
+  useEffect(() => {
+    const map = peta.current
+    const src = map?.getSource(SRC_UKUR) as GeoJSONSource | undefined
+    if (!src) return
+    src.setData((ukur ? geojsonUkur(ukur.titik, true) : bentukRumah ? geojsonUkur(bentukRumah, false) : KOSONG) as never)
+  }, [ukur, bentukRumah, gayaKe])
+
+  // ---------- masuk dan keluar mode ukur: perbesar ke atap, piksel ditipiskan ----------
+  useEffect(() => {
+    const map = peta.current
+    if (!map || !map.getLayer(L_ISI)) return
+    const s = useApp.getState()
+    terapkanKonteks(map, s)
+    terapkanAir(map, s)
+    if (mengukur) {
+      map.setMaxZoom(UKUR_ZOOM_MAKS)
+      // ketuk dua kali dipakai untuk sudut yang berdekatan, bukan untuk memperbesar
+      map.doubleClickZoom.disable()
+      map.getCanvas().style.cursor = 'crosshair'
+      const pusat = s.selection?.lngLat
+      if (pusat) map.flyTo({ center: pusat, zoom: Math.max(map.getZoom(), UKUR_ZOOM), pitch: 0, padding: bantalan(), duration: 1200 })
+    } else {
+      map.setMaxZoom(MAP.maxZoom)
+      map.doubleClickZoom.enable()
+      map.getCanvas().style.cursor = ''
+      if (s.tigaD) map.easeTo({ pitch: MAP.pitch, duration: 600 })
+    }
+  }, [mengukur, gayaKe])
 
   // ---------- lokasi terpilih: sorotan kelurahan, blok piksel, penanda, kamera ----------
   useEffect(() => {
@@ -764,6 +979,7 @@ export default function MapView({ aktif }: { aktif: boolean }) {
     <div className="absolute inset-0" inert={!aktif}>
       {/* h-full, bukan absolute: CSS MapLibre memaksa position: relative pada kontainer */}
       <div ref={wadah} className="h-full w-full" aria-label={`Peta penurunan tanah ${wilayahById(wilayah)?.nama ?? ''}`} />
+      {mengukur && aktif && <PanelUkur />}
       {cadangan && aktif && (
         <div className="pointer-events-none absolute inset-x-0 top-[calc(150px+var(--geser-atas))] z-10 flex justify-center px-4 lg:top-[92px]">
           <Notice className="pointer-events-auto max-w-[420px] shadow-pop">

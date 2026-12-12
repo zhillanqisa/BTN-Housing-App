@@ -72,6 +72,30 @@ export const MAKS_BANDING = 3
 export const BLOK_PIKSEL = 3
 export const MIN_PIKSEL_BLOK = 4
 
+/** ASUMSI Rencana Adaptasi Tenor: nilai bawaan isian, bisa diubah pengguna. Tinggi sekali peninggian
+ *  dan luas lantai belum divalidasi; rencananya lewat wawancara warga dan pengembang. */
+export const ADAPTASI_TINGGI_CM = 40
+export const ADAPTASI_TINGGI_BATAS = { min: 10, max: 100, step: 5 } as const
+/** Tipe rumah subsidi umum, untuk isian biaya. */
+export const ADAPTASI_LUAS_M2 = 36
+export const ADAPTASI_LUAS_BATAS = { min: 10, max: 500 } as const
+/** Harga per m² sekali peninggian: TIDAK ADA nilai bawaan (belum ada sumber HSPK atau wawancara warga).
+ *  Batas atas hanya penjaga salah ketik. */
+export const ADAPTASI_HARGA_MAKS = 100_000_000
+/** Ukur luas rumah di peta: kamera diperbesar ke UKUR_ZOOM; batas zoom dinaikkan sementara supaya sudut atap terlihat. */
+export const UKUR_ZOOM = 18
+export const UKUR_ZOOM_MAKS = 20.5
+/** Peta mini jaringan air minum di laporan dan PDF: kotak radius ini (m) di sekitar titik. */
+export const RADIUS_PETA_AIR_M = 250
+/** Warna lapis air: pipa utama, pipa pembagi, dan sel yang turun cepat tanpa jaringan dalam jangkauan. */
+export const WARNA_AIR = { transmisi: '#0b4f9c', distribusi: '#2b8be0', tanpa: '#c2185b' } as const
+
+/** ASUMSI tanda tren: laju garis lurus PAROH_TRIWULAN epoch pertama dibanding PAROH_TRIWULAN epoch
+ *  terakhir (14 triwulan, sekitar 3,5 tahun). Selisih lebih dari TREN_AMBANG_CM cm/tahun = mempercepat,
+ *  kurang dari minusnya = melambat. Sama dengan uji mundur tim (pantau-ambles-olah/analisis-juri.js). */
+export const TREN_AMBANG_CM = 1
+export const PAROH_TRIWULAN = 14
+
 /** Batasan produk. Wajib tampil di laporan, PDF, dan halaman metode.
  *  titik=true: angka dari blok piksel di sekitar titik; false: rata-rata kelurahan. */
 export function batasan(titik: boolean, lebarBlokM = 240): string[] {

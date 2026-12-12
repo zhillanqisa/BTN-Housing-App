@@ -2,10 +2,11 @@
 // Desktop: kolom tombol dan panel legenda selalu terbuka.
 // Ponsel: tombol ringkas (tanpa zoom, cukup cubit), legenda mini, legenda lengkap dalam lembar bawah,
 // dan tombol "Lokasi saya" untuk memeriksa tempat pengguna berdiri.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, CircleNotch, CornersOut, Crosshair, Minus, Plus, Stack, X } from '@phosphor-icons/react'
-import { LAJU_BINS, LABEL_KATEGORI } from '../lib/config'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowRight, CircleNotch, CornersOut, Crosshair, Drop, Minus, Plus, Stack, X } from '@phosphor-icons/react'
+import { LAJU_BINS, LABEL_KATEGORI, WARNA_AIR } from '../lib/config'
 import { fmt } from '../lib/format'
+import { LABEL_RUAS, sebaranAir } from '../lib/jaringan'
 import { JENIS_LAPIS, LABEL_LAPIS, LABEL_SINGKAT, type JenisLapis, type LapisKonteks } from '../lib/konteks'
 import { useLayarKecil } from '../lib/layar'
 import { navigasi } from '../lib/router'
@@ -109,6 +110,61 @@ function LegendaKonteks({ lapis }: { lapis: LapisKonteks }) {
   )
 }
 
+/** Lapis jaringan air minum menurut RDTR (A3): tombol nyala/mati dan legendanya. Hanya wilayah yang punya datanya. */
+function PilihAir() {
+  const grid = useApp((s) => s.grid)
+  const lapisAir = useApp((s) => s.lapisAir)
+  const setLapisAir = useApp((s) => s.setLapisAir)
+  const matikanLapisAir = useApp((s) => s.matikanLapisAir)
+  const garisAir = useApp((s) => s.garisAir)
+  const ambang = useApp((s) => s.thresholds.tinggi)
+  const sebaran = useMemo(() => (lapisAir ? sebaranAir(grid, ambang) : null), [lapisAir, grid, ambang])
+  if (!grid?.air || !grid.kepala.air) return null
+  return (
+    <div className="mt-3 border-t border-line pt-3">
+      <button
+        type="button"
+        aria-pressed={lapisAir}
+        onClick={() => (lapisAir ? matikanLapisAir() : setLapisAir(true))}
+        className={cx(
+          'flex w-full items-center gap-2.5 rounded-[12px] border px-2.5 py-2 text-left transition-[background-color,border-color,box-shadow] duration-200',
+          lapisAir ? 'border-ink bg-surface shadow-[inset_0_0_0_1px_var(--ink)]' : 'border-line bg-surface-2/60 hover:border-line-2 hover:bg-surface-2',
+        )}
+      >
+        <Drop size={18} weight="duotone" className="shrink-0" style={{ color: WARNA_AIR.distribusi }} aria-hidden="true" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[12.5px] font-bold leading-tight text-ink">Jaringan air minum (PDAM)</span>
+          <span className="block text-[10.5px] leading-tight text-ink-3">menurut RDTR, peta rencana</span>
+        </span>
+        <span className={cx('rounded-full px-2 py-0.5 text-[10.5px] font-bold', lapisAir ? 'bg-ink text-surface' : 'bg-surface text-ink-3 ring-1 ring-line')}>{lapisAir ? 'Tampil' : 'Mati'}</span>
+      </button>
+      {lapisAir && (
+        <div className="mt-2.5 rounded-[14px] bg-surface-2 p-3 text-[12px] text-ink">
+          <ul className="space-y-1.5">
+            {(['transmisi', 'distribusi'] as const).map((j) => (
+              <li key={j} className="flex items-center gap-2">
+                <span aria-hidden="true" className="w-5 shrink-0 rounded-full" style={{ background: WARNA_AIR[j], height: j === 'transmisi' ? 4 : 2.5 }} />
+                {LABEL_RUAS[j]}
+              </li>
+            ))}
+            <li className="flex items-center gap-2">
+              <span aria-hidden="true" className="size-3 shrink-0 rounded-[3px]" style={{ background: WARNA_AIR.tanpa }} />
+              Turun mulai {fmt(ambang, 1)} cm/th, tanpa pipa dalam ±{fmt(grid.kepala.air.lebarM)} m
+            </li>
+          </ul>
+          {!garisAir && <p className="mt-2 text-[11px] text-ink-3">Memuat garis pipa...</p>}
+          {sebaran && sebaran.nCepat > 0 && (
+            <p className="mt-2.5 text-[11.5px] leading-snug text-ink-2">
+              {sebaran.persenDalam}% area yang turun cepat sudah dekat pipa. Sisanya sekitar {fmt(sebaran.km2Tanpa, 1)} km² belum.
+            </p>
+          )}
+          <p className="mt-1.5 text-[11px] leading-snug text-ink-3">{grid.kepala.air.judul}. Ruas di peta bisa belum dibangun; tanyakan ke PDAM setempat.</p>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** Isi legenda: warna peta, kelas laju atau kategori, dan lapis konteks. Sama di desktop dan ponsel. */
 function IsiLegenda() {
   const modePeta = useApp((s) => s.modePeta)
@@ -181,6 +237,7 @@ function IsiLegenda() {
           {lapisAktif && <LegendaKonteks lapis={lapisAktif} />}
         </>
       )}
+      <PilihAir />
     </>
   )
 }
@@ -205,8 +262,16 @@ function TombolTigaD() {
 function LegendaMini({ onBuka }: { onBuka: () => void }) {
   const modePeta = useApp((s) => s.modePeta)
   const lapisKonteks = useApp((s) => s.lapisKonteks)
+  const lapisAir = useApp((s) => s.lapisAir && !!s.grid?.air)
   let isi: ReactNode
-  if (lapisKonteks) {
+  if (lapisAir && !lapisKonteks) {
+    isi = (
+      <>
+        <Drop size={14} weight="fill" style={{ color: WARNA_AIR.distribusi }} aria-hidden="true" />
+        <span className="text-ink">Jaringan air minum (PDAM)</span>
+      </>
+    )
+  } else if (lapisKonteks) {
     isi = (
       <>
         <Stack size={14} weight="fill" className="text-ink" aria-hidden="true" />
@@ -353,6 +418,8 @@ export default function MapChrome() {
   const [pesan, setPesan] = useState<string | null>(null)
   const timer = useRef(0)
   useEffect(() => () => window.clearTimeout(timer.current), [])
+  // ponsel: saat mengukur rumah, panel ukur memakai bagian atas peta
+  const mengukur = useApp((s) => !!s.ukur)
   const kabari = (t: string) => {
     setPesan(t)
     window.clearTimeout(timer.current)
@@ -360,6 +427,7 @@ export default function MapChrome() {
   }
 
   if (kecil) {
+    if (mengukur) return null
     return (
       <>
         <div className="glass absolute right-3 top-[calc(136px+var(--geser-atas))] z-10 flex flex-col rounded-[16px] p-1">
