@@ -105,6 +105,25 @@ export const SIMULASI_TANAH = {
   jedaMs: 400,
   turunMs: 4200,
 } as const
+/** Mode "Bangunan rawan" di tampilan 3D: bangunan peta dasar di sekitar titik ditinggikan menurut perkiraan turun
+ *  tanah selama tenor di tempatnya berdiri (laju piksel dihaluskan seperti simulasi). Makin tinggi = makin banyak
+ *  turun. Tinggi hanya skala gambar: bukan tinggi bangunan dan bukan ukuran per bangunan. */
+export const BANGUNAN_RAWAN = {
+  radiusM: 600,
+  /** tinggi gambar (m) per cm perkiraan turun, di atas tinggi dasar */
+  mPerCm: 0.4,
+  dasarM: 2,
+  /** bangunan di tempat yang datanya tidak memadai: rendah dan abu-abu */
+  tinggiTanpaDataM: 3,
+  /** bagian kernel penghalus yang harus jatuh di piksel terukur supaya bangunan diberi tinggi */
+  cakupanMin: 0.6,
+  /** potongan bangunan lebih kecil dari ini (m²) diabaikan */
+  minLuasM2: 6,
+  maks: 6000,
+  /** bangunan tumbuh dari tanah saat mode dinyalakan (ms) */
+  tumbuhMs: 1400,
+} as const
+
 /** Warna alam di peta dasar, mirip peta ponsel: ruang terbuka hijau (taman, hutan kota, rumput, makam,
  *  lapangan) hijau dan laut/sungai biru. Kelas mengikuti OpenMapTiles. Digambar di bawah relief, citra satelit,
  *  dan piksel data, jadi warna data tetap di atasnya. */

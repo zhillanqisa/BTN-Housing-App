@@ -6,7 +6,7 @@ import { Map as PetaGL, Marker, Popup, addProtocol, setWorkerUrl, type GeoJSONSo
 import type { ExpressionSpecification, GeoJSONSourceSpecification, StyleSpecification } from '@maplibre/maplibre-gl-style-spec'
 // MapLibre v6 memuat worker dari file terpisah; Vite membundelnya lewat ?worker&url.
 import urlPekerja from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
-import { DEKOR_3D, KAMERA_PILIH, WARNA_ALAM, LABEL_KATEGORI, LAJU_BINS, MAP, RAMP, SATELIT, UKUR_ZOOM, UKUR_ZOOM_MAKS, WARNA_AIR, WARNA_KATEGORI } from '../lib/config'
+import { BANGUNAN_RAWAN, DEKOR_3D, KAMERA_PILIH, WARNA_ALAM, LABEL_KATEGORI, LAJU_BINS, MAP, RAMP, SATELIT, UKUR_ZOOM, UKUR_ZOOM_MAKS, WARNA_AIR, WARNA_KATEGORI } from '../lib/config'
 import { geojsonPeta } from '../lib/data'
 import { fmt } from '../lib/format'
 import { mergeBBox, polygonsOf } from '../lib/geo'
@@ -17,6 +17,7 @@ import { geserAtasPx, layarKecil, PECAHAN_SEDANG } from '../lib/layar'
 import { bacaLokasi } from '../lib/lokasi'
 import { binLaju, hitungProyeksi, klasifikasi, teksProyeksi } from '../lib/risk'
 import { jembatanPeta, kawasanById, useApp } from '../lib/store'
+import { geojsonRawan, susunBangunanRawan, ubinDekat } from '../lib/bangunanRawan'
 import { susunDekor, type BahanDekor, type BidangDasar } from '../lib/dekor3d'
 import { elevasiDi, faseSimulasi, gambarKedalaman, isiUbinTerrarium, jarakM, konturTurun, lingkaranSim, susunMedan, type MedanTurun } from '../lib/tema3d'
 import { cincinBangunan } from '../lib/ukur'
@@ -63,7 +64,7 @@ const SRC_DEM = 'pa-dem'
 const SRC_DEM_3D = 'pa-dem-3d'
 const L_RELIEF = 'pa-relief'
 const EKSAGERASI_3D = 1.6
-const OPASITAS_GRID = { biasa: { light: 0.76, dark: 0.82 }, satelit: { light: 0.56, dark: 0.6 }, sim: { light: 0.42, dark: 0.48 }, konteks: { light: 0.3, dark: 0.34 }, ukur: { light: 0.14, dark: 0.18 } }
+const OPASITAS_GRID = { biasa: { light: 0.76, dark: 0.82 }, satelit: { light: 0.56, dark: 0.6 }, sim: { light: 0.42, dark: 0.48 }, rawan: { light: 0.3, dark: 0.36 }, konteks: { light: 0.3, dark: 0.34 }, ukur: { light: 0.14, dark: 0.18 } }
 // Jaringan air minum menurut RDTR (A3): garis pipa dan sel yang turun cepat tanpa jaringan dalam jangkauan
 const SRC_AIR_GARIS = 'pa-air-garis'
 const L_AIR_SELUBUNG = 'pa-air-selubung'
@@ -260,7 +261,7 @@ const airTampil = (s: Ringkas) => s.lapisAir && !!s.grid?.air
 const satelitTampil = (s: Ringkas) => s.satelit || !!s.ukur
 // saat mengukur rumah, piksel dibuat sangat tipis supaya bentuk bangunan peta dasar terlihat
 const opasitasGrid = (s: Ringkas) =>
-  OPASITAS_GRID[s.ukur ? 'ukur' : s.lapisKonteks || airTampil(s) ? 'konteks' : simAktif ? 'sim' : satelitTampil(s) ? 'satelit' : 'biasa'][s.tema]
+  OPASITAS_GRID[s.ukur ? 'ukur' : s.lapisKonteks || airTampil(s) ? 'konteks' : rawanAktif ? 'rawan' : simAktif ? 'sim' : satelitTampil(s) ? 'satelit' : 'biasa'][s.tema]
 
 /** Citra satelit dan relief: relief bayangan disembunyikan di atas citra (citra sudah berbayang). */
 function terapkanSatelit(map: PetaGL, s: Ringkas): void {
@@ -369,9 +370,68 @@ function jalankanSimulasi(map: PetaGL, padaF: (f: number) => void): () => void {
 /** Bangunan peta dasar: 3D putih di tampilan 3D (berdiri di atas terrain, jadi ikut turun saat simulasi),
  *  tapak 2D di tampilan datar. */
 function aturBangunanDasar(map: PetaGL, tigaD: boolean): void {
-  const tiga = tigaD && !!map.getLayer(L_BANGUNAN)
+  // mode bangunan rawan: bangunan 3D biasa diganti bangunan setinggi perkiraan turun (di sekitar titik)
+  const tiga = tigaD && !rawanAktif && !!map.getLayer(L_BANGUNAN)
   if (map.getLayer(L_BANGUNAN)) map.setLayoutProperty(L_BANGUNAN, 'visibility', tiga ? 'visible' : 'none')
   if (map.getLayer('building')) map.setLayoutProperty('building', 'visibility', tiga ? 'none' : 'visible')
+}
+
+// ---------- bangunan rawan: bangunan di sekitar titik setinggi perkiraan turun selama tenor (lib/bangunanRawan.ts) ----------
+const SRC_RAWAN = 'pa-rawan'
+const L_RAWAN = 'pa-bangunan-rawan'
+const SRC_RAWAN_CINCIN = 'pa-rawan-cincin'
+const L_RAWAN_CINCIN = 'pa-rawan-cincin'
+let rawanAktif = false
+const tinggiRawan = (f: number) => ekspr(['*', ['get', 'tinggi'], f])
+
+/** Poligon bangunan peta dasar dari ubin termuat di sekitar pusat. Ubin jauh dilewati sebelum geometrinya dibaca:
+ *  membaca geometri seluruh ubin (puluhan ribu bangunan) memakan ratusan milidetik. */
+function poligonBangunan(map: PetaGL, pusat: Position, radiusM: number): Position[][][] {
+  const hasil: Position[][][] = []
+  for (const f of map.querySourceFeatures(SRC_DASAR, { sourceLayer: 'building' })) {
+    if (!ubinDekat(f._z, f._x, f._y, pusat, radiusM)) continue
+    const g = f.geometry
+    if (g.type === 'Polygon') hasil.push(g.coordinates as Position[][])
+    else if (g.type === 'MultiPolygon') for (const p of g.coordinates) hasil.push(p as Position[][])
+  }
+  return hasil
+}
+
+/** Tampilkan atau sembunyikan bangunan rawan; bangunan 3D biasa dan piksel menyesuaikan. */
+function aturTampilRawan(map: PetaGL, aktif: boolean): void {
+  rawanAktif = aktif
+  const s = useApp.getState()
+  for (const id of [L_RAWAN, L_RAWAN_CINCIN]) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', aktif ? 'visible' : 'none')
+  aturBangunanDasar(map, s.tigaD)
+  if (map.getLayer(L_GRID)) map.setPaintProperty(L_GRID, 'raster-opacity', opasitasGrid(s))
+}
+
+/** Susun ulang bangunan rawan dari ubin yang termuat (dipanggil lagi setelah peta bergeser). */
+function isiRawan(map: PetaGL): void {
+  const s = useApp.getState()
+  const src = map.getSource(SRC_RAWAN) as GeoJSONSource | undefined
+  if (!rawanAktif || !src || !s.selection || !s.grid) return
+  const daftar = susunBangunanRawan(s.grid, poligonBangunan(map, s.selection.lngLat, BANGUNAN_RAWAN.radiusM), s.selection.lngLat, s.tenor)
+  src.setData(geojsonRawan(daftar) as unknown as Parameters<GeoJSONSource['setData']>[0])
+}
+
+/** Bangunan tumbuh dari tanah sampai tinggi penuh. Mengembalikan fungsi batal (langsung ke tinggi penuh). */
+function tumbuhkanRawan(map: PetaGL): () => void {
+  const t0 = performance.now()
+  let id = 0
+  const atur = (f: number) => {
+    if (map.getLayer(L_RAWAN)) map.setPaintProperty(L_RAWAN, 'fill-extrusion-height', tinggiRawan(f))
+  }
+  const langkah = () => {
+    const u = Math.min(1, (performance.now() - t0) / BANGUNAN_RAWAN.tumbuhMs)
+    atur(Math.round((1 - (1 - u) ** 3) * 1000) / 1000)
+    if (u < 1) id = requestAnimationFrame(langkah)
+  }
+  id = requestAnimationFrame(langkah)
+  return () => {
+    cancelAnimationFrame(id)
+    atur(1)
+  }
 }
 
 /** Pasang medan simulasi baru: ubin DEM berkunci baru, garis lingkaran, bayangan, dan terrain simulasi. */
@@ -790,6 +850,39 @@ function pasang(map: PetaGL, s: Ringkas): void {
       simbolPertama,
     )
   }
+  // bangunan rawan (kosong sampai efeknya mengisi) dan lingkaran batasnya
+  if (!map.getSource(SRC_RAWAN)) map.addSource(SRC_RAWAN, { type: 'geojson', data: KOSONG })
+  if (!map.getLayer(L_RAWAN)) {
+    map.addLayer(
+      {
+        id: L_RAWAN,
+        type: 'fill-extrusion',
+        source: SRC_RAWAN,
+        layout: { visibility: rawanAktif ? 'visible' : 'none' },
+        paint: {
+          'fill-extrusion-color': warnaIsi(s.modePeta, s.tema, s.thresholds),
+          'fill-extrusion-height': tinggiRawan(1),
+          'fill-extrusion-base': 0,
+          'fill-extrusion-opacity': 0.95,
+          'fill-extrusion-vertical-gradient': true,
+        },
+      },
+      simbolPertama,
+    )
+  }
+  if (!map.getSource(SRC_RAWAN_CINCIN)) map.addSource(SRC_RAWAN_CINCIN, { type: 'geojson', data: KOSONG })
+  if (!map.getLayer(L_RAWAN_CINCIN)) {
+    map.addLayer(
+      {
+        id: L_RAWAN_CINCIN,
+        type: 'line',
+        source: SRC_RAWAN_CINCIN,
+        layout: { visibility: rawanAktif ? 'visible' : 'none', 'line-join': 'round' },
+        paint: { 'line-color': gelap ? '#ffffff' : '#101a2b', 'line-width': 2.2, 'line-dasharray': [2, 1.4], 'line-opacity': 0.85 },
+      },
+      L_RAWAN,
+    )
+  }
   // hiasan 3D tepat di bawah bangunan: bangunan tembus pandang (saat simulasi) tetap menampakkan pohon di baliknya
   if (lapisDekor && !map.getLayer(L_DEKOR) && map.getSource(SRC_DASAR)) map.addLayer(lapisDekor, map.getLayer(L_BANGUNAN) ? L_BANGUNAN : simbolPertama)
   // Simulasi turun tanah (lihat lib/tema3d.ts): DEM simulasi untuk terrain, salinannya untuk bayangan lereng
@@ -1102,7 +1195,11 @@ export default function MapView({ aktif }: { aktif: boolean }) {
       bergerak: () => !kurangGerak(),
     })
     dekorPusat = null
-    map.on('moveend', () => aturDekor(map))
+    map.on('moveend', () => {
+      aturDekor(map)
+      // ubin bangunan baru bisa termuat setelah peta bergeser
+      if (rawanAktif) isiRawan(map)
+    })
     // DEM nyata termuat bertahap: tinggi pohon dan lampu dibaca ulang
     map.on('sourcedata', (e) => {
       if (e.sourceId !== SRC_DEM_3D || !e.tile) return
@@ -1322,6 +1419,7 @@ export default function MapView({ aktif }: { aktif: boolean }) {
     const map = peta.current
     if (!map || !map.getLayer(L_ISI)) return
     map.setPaintProperty(L_ISI, 'fill-color', warnaIsi(modePeta, tema, thresholds))
+    if (map.getLayer(L_RAWAN)) map.setPaintProperty(L_RAWAN, 'fill-extrusion-color', warnaIsi(modePeta, tema, thresholds))
     terapkanGrid(map, useApp.getState())
   }, [grid, modePeta, thresholds, tema, gayaKe])
 
@@ -1482,6 +1580,7 @@ export default function MapView({ aktif }: { aktif: boolean }) {
 
   // ---------- simulasi turun tanah di sekitar titik: permukaan mulus turun tahun demi tahun ----------
   const ulangSimulasi = useApp((s) => s.ulangSimulasi)
+  const bangunanRawan = useApp((s) => s.bangunanRawan)
   const simKini = useRef<{ kunci: string; ulang: number; batal: (() => void) | null }>({ kunci: '', ulang: 0, batal: null })
   useEffect(() => {
     const map = peta.current
@@ -1490,9 +1589,11 @@ export default function MapView({ aktif }: { aktif: boolean }) {
     st.batal = null
     if (!map || !map.getSource(SRC_SIM_DEM)) return
     const sel = selection
-    if (!sel || !grid || !tigaD || mengukur) {
+    if (!sel || !grid || !tigaD || mengukur || bangunanRawan) {
       lepasSimulasi(map, tigaD)
       st.kunci = ''
+      // label kembali ke angka akhir bila simulasi dihentikan di tengah jalan
+      if (labelTurun.current) labelTurun.current.el.textContent = labelTurun.current.akhir
       return
     }
     const kunci = sel.lngLat.join(',')
@@ -1525,7 +1626,40 @@ export default function MapView({ aktif }: { aktif: boolean }) {
         lbl.el.textContent = `Tahun ke-${y}: turun ${y === 0 ? '0 cm' : teksProyeksi(hitungProyeksi(lbl.laju, lbl.sigma, y as Tenor))}`
       })
     })
-  }, [selection, grid, tigaD, mengukur, tenor, gayaKe, ulangSimulasi])
+  }, [selection, grid, tigaD, mengukur, tenor, gayaKe, ulangSimulasi, bangunanRawan])
+
+  // ---------- bangunan rawan: bangunan di sekitar titik setinggi perkiraan turun selama tenor ----------
+  const rawanKini = useRef<{ kunci: string; batal: (() => void) | null }>({ kunci: '', batal: null })
+  useEffect(() => {
+    const map = peta.current
+    const st = rawanKini.current
+    st.batal?.()
+    st.batal = null
+    if (!map || !map.getSource(SRC_RAWAN)) return
+    const sel = selection
+    const aktif = !!sel && !!grid && tigaD && !mengukur && bangunanRawan
+    aturTampilRawan(map, aktif)
+    if (!aktif || !sel) {
+      st.kunci = ''
+      return
+    }
+    ;(map.getSource(SRC_RAWAN_CINCIN) as GeoJSONSource | undefined)?.setData({
+      type: 'Feature',
+      properties: {},
+      geometry: { type: 'LineString', coordinates: lingkaranSim(sel.lngLat, BANGUNAN_RAWAN.radiusM) },
+    })
+    // tumbuh dari tanah untuk titik baru atau saat mode dinyalakan; ganti tenor langsung tinggi akhir
+    const kunci = sel.lngLat.join(',')
+    const tumbuh = st.kunci !== kunci && !kurangGerak()
+    st.kunci = kunci
+    map.setPaintProperty(L_RAWAN, 'fill-extrusion-height', tinggiRawan(tumbuh ? 0 : 1))
+    if (!tumbuh) isiRawan(map)
+    // ubin bangunan di sekitar titik baru lengkap setelah kamera berhenti
+    st.batal = setelahDiam(map, () => {
+      isiRawan(map)
+      st.batal = tumbuh ? tumbuhkanRawan(map) : null
+    })
+  }, [selection, grid, tigaD, mengukur, tenor, gayaKe, bangunanRawan])
 
   return (
     <div className="absolute inset-0" inert={!aktif}>

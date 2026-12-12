@@ -4,7 +4,7 @@
 // dan tombol "Lokasi saya" untuk memeriksa tempat pengguna berdiri.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, CircleNotch, CornersOut, Crosshair, Drop, GlobeHemisphereEast, Minus, Play, Plus, Stack, X } from '@phosphor-icons/react'
-import { LAJU_BINS, LABEL_KATEGORI, SIMULASI_TANAH, WARNA_AIR } from '../lib/config'
+import { BANGUNAN_RAWAN, LAJU_BINS, LABEL_KATEGORI, SIMULASI_TANAH, WARNA_AIR } from '../lib/config'
 import { fmt } from '../lib/format'
 import { LABEL_RUAS, sebaranAir } from '../lib/jaringan'
 import { JENIS_LAPIS, LABEL_LAPIS, LABEL_SINGKAT, type JenisLapis, type LapisKonteks } from '../lib/konteks'
@@ -249,22 +249,49 @@ function CatatanTema() {
   const aktif = useApp((s) => s.tigaD && !!s.selection && !!s.grid && !s.ukur)
   const tenor = useApp((s) => s.tenor)
   const putarSimulasi = useApp((s) => s.putarSimulasi)
+  const rawan = useApp((s) => s.bangunanRawan)
+  const setRawan = useApp((s) => s.setBangunanRawan)
   if (!aktif) return null
   return (
     <div className="mt-2.5 border-t border-line pt-2.5 text-[11.5px] leading-snug text-ink-2">
-      <span className="font-semibold text-ink">Simulasi turun tanah:</span> di dalam lingkaran putus-putus, permukaan tanah digambar
-      turun mengikuti laju tiap piksel selama {tenor} tahun; di luar lingkaran = permukaan hari ini. Kedalaman dilebih-lebihkan{' '}
-      {SIMULASI_TANAH.skalaTegak}× supaya terlihat; makin gelap, makin dalam. Garis kuning berangka = perkiraan turun nyata (cm).
-      Bangunan ikut turun bersama tanahnya dan dibuat tembus pandang supaya bentuk tanah terlihat. Bukan ukuran per bangunan.
-      Pohon, lampu jalan, dan mobil hanya hiasan, bukan data.
-      <button
-        type="button"
-        onClick={putarSimulasi}
-        className="mt-2 flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-[12px] font-semibold text-ink hover:bg-surface-2"
-      >
-        <Play size={12} weight="fill" aria-hidden="true" />
-        Putar ulang simulasi
-      </button>
+      <Segmented<'tanah' | 'rawan'>
+        label="Tampilan 3D di sekitar titik"
+        ukuran="sm"
+        penuh
+        nilai={rawan ? 'rawan' : 'tanah'}
+        onUbah={(v) => setRawan(v === 'rawan')}
+        opsi={[
+          { nilai: 'tanah', label: 'Tanah turun' },
+          { nilai: 'rawan', label: 'Bangunan rawan' },
+        ]}
+      />
+      {rawan ? (
+        <p className="mt-2">
+          <span className="font-semibold text-ink">Bangunan rawan:</span> di dalam lingkaran putus-putus, tiap bangunan digambar
+          setinggi perkiraan turun tanah selama {tenor} tahun di tempatnya berdiri. Makin tinggi, makin banyak turun
+          (1 m tinggi gambar = {fmt(1 / BANGUNAN_RAWAN.mPerCm, 1)} cm turun). Warna mengikuti skala di atas; bangunan rendah
+          abu-abu = data tidak memadai. Tinggi gambar bukan tinggi bangunan asli dan bukan ukuran per bangunan: bangunan
+          berdekatan memakai laju piksel yang sama, dihaluskan. Pohon, lampu jalan, dan mobil hanya hiasan, bukan data.
+        </p>
+      ) : (
+        <>
+          <p className="mt-2">
+            <span className="font-semibold text-ink">Simulasi turun tanah:</span> di dalam lingkaran putus-putus, permukaan tanah
+            digambar turun mengikuti laju tiap piksel selama {tenor} tahun; di luar lingkaran = permukaan hari ini. Kedalaman
+            dilebih-lebihkan {SIMULASI_TANAH.skalaTegak}× supaya terlihat; makin gelap, makin dalam. Garis kuning berangka =
+            perkiraan turun nyata (cm). Bangunan ikut turun bersama tanahnya dan dibuat tembus pandang supaya bentuk tanah
+            terlihat. Bukan ukuran per bangunan. Pohon, lampu jalan, dan mobil hanya hiasan, bukan data.
+          </p>
+          <button
+            type="button"
+            onClick={putarSimulasi}
+            className="mt-2 flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-[12px] font-semibold text-ink hover:bg-surface-2"
+          >
+            <Play size={12} weight="fill" aria-hidden="true" />
+            Putar ulang simulasi
+          </button>
+        </>
+      )}
     </div>
   )
 }

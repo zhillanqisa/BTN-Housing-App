@@ -56,7 +56,7 @@ export function lajuHalus(grid: Grid, pos: Position): number {
 }
 
 /** Laju halus dan cakupan data (0..1: bagian bobot kernel yang jatuh di piksel valid). */
-function lajuDanCakupan(grid: Grid, pos: Position): { laju: number; cakupan: number } {
+export function lajuDanCakupan(grid: Grid, pos: Position): { laju: number; cakupan: number } {
   const { bbox, nx, ny, nodata, luar, skalaLaju } = grid.kepala
   const dx = (bbox[2] - bbox[0]) / nx
   const dy = (bbox[3] - bbox[1]) / ny

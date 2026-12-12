@@ -57,6 +57,8 @@ export interface AppState {
   tigaD: boolean
   /** Citra satelit sebagai peta dasar. Saat mengukur rumah, citra selalu tampil. */
   satelit: boolean
+  /** Tampilan 3D di sekitar titik: false = simulasi tanah turun, true = bangunan setinggi perkiraan turun tanah */
+  bangunanRawan: boolean
   /** Naik setiap tombol "Putar ulang simulasi" ditekan: simulasi turun tanah di peta diputar dari awal. */
   ulangSimulasi: number
   /** Lapis konteks yang sudah termuat (pola ruang, geologi). Tidak bergantung pada dataset laju. */
@@ -100,6 +102,7 @@ export interface AppState {
   setTigaD: (v: boolean) => void
   setSatelit: (v: boolean) => void
   putarSimulasi: () => void
+  setBangunanRawan: (v: boolean) => void
   setLapisKonteks: (l: JenisLapis | null) => void
   setTinggiPeninggian: (cm: number) => void
   setLuasLantai: (m2: number) => void
@@ -148,6 +151,7 @@ export const useApp = create<AppState>()((set, get) => ({
   // peta dibuka tegak dari atas; memilih lokasi langsung memiringkan peta (3D). Tombol 3D/2D tetap bisa dipakai.
   tigaD: false,
   satelit: false,
+  bangunanRawan: false,
   ulangSimulasi: 0,
   konteks: {},
   lapisKonteks: null,
@@ -289,6 +293,7 @@ export const useApp = create<AppState>()((set, get) => ({
   setTigaD: (tigaD) => set({ tigaD }),
   setSatelit: (satelit) => set({ satelit }),
   putarSimulasi: () => set((s) => ({ ulangSimulasi: s.ulangSimulasi + 1 })),
+  setBangunanRawan: (bangunanRawan) => set({ bangunanRawan }),
   setLapisKonteks: (lapisKonteks) => set({ lapisKonteks }),
   setTinggiPeninggian: (cm) => {
     if (!Number.isFinite(cm)) return
