@@ -8,7 +8,7 @@ Laporan mengikuti titik yang dipilih: angkanya dihitung dari blok piksel sekitar
 
 Lapis konteks bisa ditumpangkan di peta dan muncul di laporan: zona RDTR (rencana zona per blok, dasar KKPR), pola ruang RTRW, geologi permukaan, serta bahaya banjir dan bahaya gelombang ekstrem dan abrasi dari InaRISK BNPB, masing-masing dengan laju median per kelas sebagai bahan analisis.
 
-**Demo:** https://zhillanqisa.github.io/BTN-Housing-App/
+**Demo:** https://subten.site
 
 > **Status data:** peta memakai **hasil olah InSAR Sentinel-1** Januari 2020 sampai November 2026 (dua arah lintasan satelit, piksel 80 m). Angka ini bahan pertimbangan, bukan satu-satunya dasar keputusan. Rincian di [pipeline/README.md](pipeline/README.md).
 

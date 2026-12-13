@@ -7,4 +7,4 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const dist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist')
-rmSync(dist, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+rmSync(dist, { recursive: true, force: true, maxRetries: 30, retryDelay: 300 })
