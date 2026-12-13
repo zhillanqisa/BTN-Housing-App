@@ -23,7 +23,7 @@ export const PEMBIMBING: Anggota = { nama: 'Assoc. Prof. Dr. Anang Wahyu Sejati,
 
 /** Kontak kerja sama. null = belum diisi; halaman menampilkan penanda, bukan alamat palsu. */
 export const KONTAK: { email: string | null; whatsapp: string | null; instagram: string | null } = {
-  email: null,
+  email: 'subten.site@gmail.com',
   /** nomor internasional tanpa tanda plus, mis. 6281234567890 */
   whatsapp: null,
   /** nama akun tanpa @ (akun SubTen.id di pitch deck) */
