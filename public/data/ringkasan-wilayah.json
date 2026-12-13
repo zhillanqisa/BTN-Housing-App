@@ -1,5 +1,5 @@
 {
- "dibuat": "2026-12-11",
+ "dibuat": "2026-12-13",
  "ambangCm": [
   2,
   4
@@ -57,7 +57,7 @@
      "pikselTerukur": 23168,
      "cakupan": 0.95,
      "persenTinggi": 19,
-     "luasMin4Km2": 28.2
+     "luasMin4Km2": 28.7
     },
     "ujiMundur": {
      "pikselDiuji": 9435,
@@ -133,7 +133,7 @@
      "pikselTerukur": 45742,
      "cakupan": 0.99,
      "persenTinggi": 0,
-     "luasMin4Km2": 0
+     "luasMin4Km2": 0.3
     },
     "ujiMundur": {
      "pikselDiuji": 187,

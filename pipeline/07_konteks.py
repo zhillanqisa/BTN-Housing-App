@@ -674,6 +674,8 @@ def statistik(g: gpd.GeoDataFrame, kolom: str, kolom_kode: str) -> list[dict]:
                 median=round(float(np.median(nilai)), 1),
                 p75=round(float(np.percentile(nilai, 75)), 1),
                 porsiTinggi=round(float((nilai >= 4).mean()), 2),
+                # jumlah tepat: ringkasan menghitung luas dari sini, bukan dari porsi yang sudah dibulatkan
+                nTinggi=int((nilai >= 4).sum()),
             )
         hasil.append(item)
     return sorted(hasil, key=lambda x: -x["luasKm2"])

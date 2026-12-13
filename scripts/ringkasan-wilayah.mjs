@@ -59,6 +59,9 @@ function zonaHunian(id, kmPiksel) {
     const meta = JSON.parse(readFileSync(f, 'utf8')).metadata ?? {}
     const z = (meta.statistik ?? []).find((s) => KODE_HUNIAN.includes(s.kode) && s.nPiksel > 0 && typeof s.porsiTinggi === 'number')
     if (!z) continue
+    // nTinggi = jumlah tepat piksel yang turun minimal 4 cm/tahun. Data lama tanpa nTinggi memakai porsiTinggi,
+    // yang sudah dibulatkan dua desimal (di Semarang luasnya jadi kurang sekitar 0,5 km2).
+    const nTinggi = typeof z.nTinggi === 'number' ? z.nTinggi : z.porsiTinggi * z.nPiksel
     return {
       nama: z.nama,
       lapis,
@@ -66,9 +69,9 @@ function zonaHunian(id, kmPiksel) {
       skala: meta.skala ?? null,
       pikselTerukur: z.nPiksel,
       cakupan: bulat(z.cakupan, 2),
-      // porsiTinggi = bagian piksel terukur di zona ini yang turun minimal 4 cm/tahun (ditulis pipeline/07_konteks.py)
-      persenTinggi: bulat(100 * z.porsiTinggi, 0),
-      luasMin4Km2: bulat(z.porsiTinggi * z.nPiksel * kmPiksel),
+      // bagian piksel terukur di zona ini yang turun minimal 4 cm/tahun (ditulis pipeline/07_konteks.py)
+      persenTinggi: bulat((100 * nTinggi) / z.nPiksel, 0),
+      luasMin4Km2: bulat(nTinggi * kmPiksel),
     }
   }
   return null

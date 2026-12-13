@@ -248,9 +248,11 @@ describe('Paparan & air tanah: ringkasan-wilayah.json', () => {
   })
 
   it('zona perumahan turun minimal 4 cm/tahun sesuai angka pembanding', () => {
-    expect(w('semarang').zonaHunian).toMatchObject({ nama: 'Perumahan', luasMin4Km2: 28.2, persenTinggi: 19 })
+    // luas dihitung dari jumlah tepat piksel (nTinggi), bukan dari porsi yang dibulatkan dua desimal
+    expect(w('semarang').zonaHunian).toMatchObject({ nama: 'Perumahan', luasMin4Km2: 28.7, persenTinggi: 19 })
     expect(w('pekalongan').zonaHunian).toMatchObject({ nama: 'Perumahan', luasMin4Km2: 20.9, persenTinggi: 93 })
-    expect(w('jakarta').zonaHunian!.luasMin4Km2).toBeLessThan(0.05)
+    expect(w('demak').zonaHunian).toMatchObject({ nama: 'Kawasan Permukiman', luasMin4Km2: 78.6, persenTinggi: 59 })
+    expect(w('jakarta').zonaHunian).toMatchObject({ nama: 'Perumahan', luasMin4Km2: 0.3, persenTinggi: 0 })
   })
 
   it('uji mundur sesuai analisis-juri.js', () => {

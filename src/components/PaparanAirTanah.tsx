@@ -31,7 +31,8 @@ function Zona({ z }: { z: ZonaHunian }) {
         <div className="h-full rounded-full bg-accent" style={{ width: `${Math.min(100, persen)}%` }} />
       </div>
       <p className="mt-1.5 text-[12.5px] leading-snug text-ink-2">
-        {fmt(persen)}% dari zona {z.nama.toLowerCase()} yang terukur turun minimal 4 cm/tahun.
+        {/* luas kecil yang persennya terbulatkan ke 0 ditulis "kurang dari 1%", bukan "0%" */}
+        {persen === 0 && luas >= 0.05 ? 'Kurang dari 1%' : `${fmt(persen)}%`} dari zona {z.nama.toLowerCase()} yang terukur turun minimal 4 cm/tahun.
       </p>
     </>
   )
