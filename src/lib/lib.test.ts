@@ -168,6 +168,17 @@ describe('router', () => {
     expect(wilayahDariTautan(bacaRute('#/?w=bandung'), null, 'semarang')).toBeNull()
     expect(wilayahDariTautan(bacaRute('#/dashboard'), null, 'semarang')).toBeNull()
   })
+  it('tautan Dashboard membawa wilayah, dan tautan peta membawa tampilan 3D', () => {
+    // #/dashboard?w=pekalongan ditempel saat Dashboard Semarang terbuka: pindah ke Pekalongan
+    const dasbor = bacaRute(buatHash('dashboard', { w: 'pekalongan' }))
+    expect(dasbor.halaman).toBe('dashboard')
+    expect(wilayahDariTautan(dasbor, kunciRute(bacaRute('#/dashboard?w=semarang')), 'semarang')).toBe('pekalongan')
+    // sesudah dibaca, tautan yang sama tidak dibaca lagi
+    expect(wilayahDariTautan(dasbor, kunciRute(dasbor), 'semarang')).toBeNull()
+    const peta = bacaRute(buatHash('peta', { w: 'semarang', ll: '-6.95302,110.46997', v: 'rawan' }))
+    expect(peta.params.get('v')).toBe('rawan')
+    expect(buatHash('peta', { w: 'semarang', v: null })).toBe('#/?w=semarang')
+  })
   it('kunci rute membedakan halaman dan parameter', () => {
     expect(kunciRute(bacaRute('#/?w=semarang'))).toBe(kunciRute(bacaRute('#/?w=semarang')))
     expect(kunciRute(bacaRute('#/?w=semarang'))).not.toBe(kunciRute(bacaRute('#/?w=jakarta')))

@@ -1,5 +1,6 @@
 // Shell aplikasi: peta selalu terpasang di belakang; halaman lain menutupinya.
-// Sinkron dua arah antara pilihan lokasi/tenor dan tautan (#/?ll=<lintang>,<bujur>&t=<tenor>).
+// Sinkron dua arah antara pilihan lokasi/tenor dan tautan (#/?ll=<lintang>,<bujur>&t=<tenor>&v=rawan).
+// v=rawan = tampilan 3D "Bangunan rawan". Dashboard menyimpan wilayahnya (#/dashboard?w=<wilayah>).
 // Tautan lama #/?k=<id kelurahan> tetap dibaca dan diarahkan ke pusat kelurahan itu.
 import { lazy, Suspense, useEffect, useRef } from 'react'
 import { ArrowClockwise, FileText, ListChecks, MagnifyingGlass } from '@phosphor-icons/react'
@@ -153,6 +154,7 @@ export default function App() {
   const tenor = useApp((s) => s.tenor)
   const adaGrid = useApp((s) => !!s.grid)
   const wilayah = useApp((s) => s.wilayah)
+  const bangunanRawan = useApp((s) => s.bangunanRawan)
   const sudahBaca = useRef(false)
   // kunciRute dari tautan terakhir yang sudah dibaca efek tautan -> state
   const ruteTerbaca = useRef<string | null>(null)
@@ -175,8 +177,20 @@ export default function App() {
 
   // tautan -> state
   useEffect(() => {
-    if (status !== 'siap' || halaman !== 'peta') return
+    if (status !== 'siap') return
     const s = useApp.getState()
+    // Dashboard hanya membaca wilayah dari tautan, juga saat tautan ditempel tanpa memuat ulang halaman
+    if (halaman === 'dashboard') {
+      if (kunciRute(rute) === ruteTerbaca.current) return
+      const w = wilayahDariTautan(rute, ruteTerbaca.current, s.wilayah)
+      if (w) {
+        void s.pilihWilayah(w)
+        return
+      }
+      ruteTerbaca.current = kunciRute(rute)
+      return
+    }
+    if (halaman !== 'peta') return
     // Efek ini juga jalan saat status kembali 'siap' sesudah pengguna memilih wilayah lain, sementara
     // tautan masih membawa w dan titik (ll/k) wilayah lama. Tautan yang sudah dibaca tidak dibaca
     // lagi: membacanya ulang menarik aplikasi kembali ke wilayah lama atau memilih ulang titik lama.
@@ -199,8 +213,13 @@ export default function App() {
       sudahBaca.current = true
       bacaTenor()
     }
+    // tampilan 3D dari tautan, hanya bersama titik yang dibaca dari tautan (bukan tautan tulisan aplikasi sendiri)
+    const bacaTampilan = () => s.setBangunanRawan(rute.params.get('v') === 'rawan')
     if (k) {
-      if (k !== s.selection?.kawasanId) s.pilihKawasan(k, 'tautan')
+      if (k !== s.selection?.kawasanId) {
+        s.pilihKawasan(k, 'tautan')
+        bacaTampilan()
+      }
     } else if (ll) {
       const [lat, lon] = ll.split(',').map(Number)
       if (Number.isFinite(lat) && Number.isFinite(lon)) {
@@ -212,6 +231,7 @@ export default function App() {
           const nama = rute.params.get('n')?.slice(0, 60)
           s.pilihTitik(titik, 'tautan', nama || undefined)
           bacaTenor()
+          bacaTampilan()
         }
       }
     }
@@ -219,8 +239,17 @@ export default function App() {
 
   // state -> tautan
   useEffect(() => {
-    if (status !== 'siap' || halaman !== 'peta' || !sudahBaca.current) return
+    if (status !== 'siap') return
+    // Tautan yang belum dibaca (mis. tombol Kembali ke titik di wilayah lain, yang sedang dimuat) jangan
+    // ditimpa: efek tautan -> state membacanya setelah data wilayahnya siap.
+    if (kunciRute(rute) !== ruteTerbaca.current) return
     const s = useApp.getState()
+    // Dashboard: tautan yang dibagikan membuka wilayah yang sama
+    if (halaman === 'dashboard') {
+      navigasi('dashboard', { w: s.wilayah }, true)
+      return
+    }
+    if (halaman !== 'peta' || !sudahBaca.current) return
     const sel = s.selection
     // dengan grid, laporan bergantung pada titiknya, jadi tautan menyimpan koordinat
     const pakaiTitik = !!sel && (adaGrid || !sel.kawasanId)
@@ -232,10 +261,11 @@ export default function App() {
         ll: sel && pakaiTitik ? `${sel.lngLat[1].toFixed(5)},${sel.lngLat[0].toFixed(5)}` : null,
         n: sel && pakaiTitik && sel.label !== LABEL_TITIK ? sel.label.slice(0, 60) : null,
         t: s.tenor !== DEFAULT_TENOR ? s.tenor : null,
+        v: sel && s.bangunanRawan ? 'rawan' : null,
       },
       true,
     )
-  }, [selection, tenor, status, halaman, adaGrid])
+  }, [rute, selection, tenor, status, halaman, adaGrid, wilayah, bangunanRawan])
 
   return (
     <div className="relative h-dvh w-full overflow-hidden bg-bg text-ink">
