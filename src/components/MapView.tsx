@@ -273,6 +273,13 @@ function terapkanSatelit(map: PetaGL, s: Ringkas): void {
 
 const kurangGerak = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
+/** Perangkat hemat: prosesor ≤ 4 inti, memori ≤ 4 GB, atau mode hemat data. Animasi hiasan diperlambat. */
+function perangkatHemat(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const n = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } }
+  return (n.hardwareConcurrency || 8) <= 4 || (n.deviceMemory ?? 8) <= 4 || !!n.connection?.saveData
+}
+
 /** Jalankan fn setelah kamera berhenti dan ubin termuat. Diperiksa berkala, tidak bergantung pada satu event
  *  "idle" (bisa terlewat saat peta baru dimuat). Harus diam dua pemeriksaan berturut-turut: tepat setelah
  *  kamera berhenti, ubin tampilan akhir belum diminta. Paling lama menunggu 6 detik setelah kamera diam. */
@@ -1193,6 +1200,7 @@ export default function MapView({ aktif }: { aktif: boolean }) {
       tinggiMentah: (lng, lat) => tinggiMentah(map, lng, lat),
       gelap: () => useApp.getState().tema === 'dark',
       bergerak: () => !kurangGerak(),
+      selangMs: () => (perangkatHemat() ? DEKOR_3D.mobil.selangHematMs : DEKOR_3D.mobil.selangMs),
     })
     dekorPusat = null
     map.on('moveend', () => {

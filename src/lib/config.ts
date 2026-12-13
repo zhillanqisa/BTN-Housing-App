@@ -183,6 +183,10 @@ export const DEKOR_3D = {
     maks: 90,
     /** mobil digambar sedikit lebih besar dari ukuran nyata (4,3 m) supaya terbaca di zoom terdekat */
     skalaTampil: 1.4,
+    /** jeda antargambar saat mobil berjalan (ms): sekitar 30 kali per detik, 15 kali di perangkat hemat
+     *  (prosesor ≤ 4 inti, memori ≤ 4 GB, atau mode hemat data) supaya ponsel lama tidak cepat panas */
+    selangMs: 33,
+    selangHematMs: 66,
   },
 } as const
 /** Citra satelit (Esri World Imagery). Atribusi wajib tampil. Untuk layanan produksi berskala besar,

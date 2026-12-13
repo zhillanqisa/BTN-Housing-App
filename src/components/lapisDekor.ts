@@ -353,6 +353,8 @@ export interface PilihanDekor {
   gelap: () => boolean
   /** false bila pengguna meminta gerak dikurangi: mobil diam */
   bergerak: () => boolean
+  /** jeda antargambar (ms) selama mobil berjalan */
+  selangMs: () => number
 }
 
 interface SumberGL {
@@ -380,6 +382,10 @@ export class LapisDekor implements CustomLayerInterface {
   private dataCemara = new Float32Array(0)
   private dataLampu = new Float32Array(0)
   private dataMobil = new Float32Array(0)
+  /** tab kembali tampil: mobil berjalan lagi (selama tersembunyi tidak ada gambar yang dijadwalkan) */
+  private readonly saatTampil = () => {
+    if (!document.hidden) this.peta?.triggerRepaint()
+  }
 
   constructor(private readonly o: PilihanDekor) {}
 
@@ -465,6 +471,7 @@ export class LapisDekor implements CustomLayerInterface {
 
   onAdd(peta: PetaGL, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
     this.peta = peta
+    document.addEventListener('visibilitychange', this.saatTampil)
     const g = gl as WebGL2RenderingContext
     const prog = program(g, VS, FS, ['a_pos', 'a_normal', 'a_warna', 'a_mode', 'i_pos', 'i_skala', 'i_arah', 'i_warna'])
     const progPendar = program(g, VS_PENDAR, FS_PENDAR, ['a_uv', 'i_pos', 'i_arah'])
@@ -486,6 +493,7 @@ export class LapisDekor implements CustomLayerInterface {
   }
 
   onRemove(): void {
+    document.removeEventListener('visibilitychange', this.saatTampil)
     window.clearTimeout(this.jadwal)
     this.jadwal = 0
     const s = this.sgl
@@ -560,11 +568,12 @@ export class LapisDekor implements CustomLayerInterface {
     }
     gl.bindVertexArray(null)
 
-    // mobil berjalan: minta gambar berikutnya sekitar 30 kali per detik selama hiasan tampil
-    if (bergerak && !this.jadwal)
+    // mobil berjalan: minta gambar berikutnya (sekitar 30 kali per detik, lebih jarang di perangkat hemat)
+    // selama hiasan tampil. Tab tersembunyi tidak menjadwalkan apa pun.
+    if (bergerak && !this.jadwal && !document.hidden)
       this.jadwal = window.setTimeout(() => {
         this.jadwal = 0
         this.peta?.triggerRepaint()
-      }, 33)
+      }, this.o.selangMs())
   }
 }
