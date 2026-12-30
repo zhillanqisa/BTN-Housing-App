@@ -40,6 +40,9 @@ export const LABEL_KATEGORI: Record<Kategori, string> = {
 export const URUTAN_KATEGORI: Kategori[] = ['rendah', 'sedang', 'tinggi', 'tidak-memadai']
 
 export const MAP = {
+  /** Batas kerapatan piksel peta di HP bermemori kecil (≤ 4 GB) atau mode hemat data. Layar 3x digambar 2x:
+   *  piksel yang harus digambar GPU tinggal 44%, peta tetap tajam. HP lain tidak berubah. */
+  rasioPikselHemat: 2,
   center: [110.405, -7.002] as Position,
   zoom: 11.15,
   pitch: 52,
@@ -63,6 +66,20 @@ export const NOMINATIM = {
   url: 'https://nominatim.openstreetmap.org/search',
   /** barat,utara,timur,selatan */
   viewbox: '110.26,-6.92,110.52,-7.12',
+} as const
+
+/** Pencarian alamat saat Nominatim menolak, lambat, atau tidak menemukan apa pun. Banyak pengunjung di satu
+ *  Wi-Fi (mis. pameran) berbagi satu IP, sehingga batas 1 permintaan/detik Nominatim bisa terlampaui bersama.
+ *  Photon (Komoot) memakai data OpenStreetMap yang sama. */
+export const CARI_ALAMAT = {
+  photon: 'https://photon.komoot.io/api/',
+  /** batas tunggu satu layanan sebelum pindah ke cadangan */
+  batasTungguMs: 8000,
+  /** setelah Nominatim menolak (429/403), perangkat ini langsung memakai cadangan selama ini */
+  istirahatMs: 60_000,
+  /** hasil pencarian disimpan di perangkat supaya pencarian yang sama tidak dikirim ulang */
+  simpanHari: 30,
+  simpanMaks: 60,
 } as const
 
 export const MAKS_BANDING = 3

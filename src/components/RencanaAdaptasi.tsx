@@ -271,8 +271,9 @@ function PerkiraanBiaya({ r, tenor }: { r: RencanaAdaptasi; tenor: number }) {
 const IKON_ARAH: Record<ArahTren, typeof Equals> = { tetap: Equals, melambat: ArrowDownRight, mempercepat: ArrowUpRight }
 
 /** A2 ringkas: arah tren dengan dua batang kecepatan (awal dan terbaru). Kalimat artinya di PDF. */
-function TrenSingkat({ tren, memuat, titik, pakaiLajuAkhir }: { tren: Tren | null; memuat: boolean; titik: boolean; pakaiLajuAkhir: boolean }) {
+function TrenSingkat({ tren, memuat, gagal, titik, pakaiLajuAkhir }: { tren: Tren | null; memuat: boolean; gagal: boolean; titik: boolean; pakaiLajuAkhir: boolean }) {
   if (memuat) return <Skeleton className="h-[64px] w-full" />
+  if (gagal) return <p className="text-[12.5px] text-ink-3">Arah tren menunggu riwayat titik ini termuat. Periksa koneksi internet.</p>
   if (!tren) return <p className="text-[12.5px] text-ink-3">Arah tren belum bisa dihitung {titik ? 'di titik ini' : 'di kawasan ini'}.</p>
   const Ikon = IKON_ARAH[tren.arah]
   const puncak = Math.max(tren.lajuAwal, tren.lajuAkhir, 0.1)
@@ -466,7 +467,7 @@ function RincianDiPdf({ L, lengkap }: { L: Laporan; lengkap: boolean }) {
 
 export function IsiRencanaAdaptasi({ L }: { L: Laporan }) {
   const ra = useRencanaAdaptasi(L)
-  const { k, kategori, titik, tenor, memuatDeret } = L
+  const { k, kategori, titik, tenor, memuatDeret, gagalDeret } = L
   if (!k || !kategori) return null
   const di = titik ? 'di titik ini' : 'di kawasan ini'
 
@@ -480,7 +481,7 @@ export function IsiRencanaAdaptasi({ L }: { L: Laporan }) {
     )
   }
   const { r, tren, lengkap } = ra
-  const tandaTren = <TrenSingkat tren={tren} memuat={memuatDeret} titik={titik} pakaiLajuAkhir={lengkap && r.pakaiLajuAkhir} />
+  const tandaTren = <TrenSingkat tren={tren} memuat={memuatDeret} gagal={gagalDeret} titik={titik} pakaiLajuAkhir={lengkap && r.pakaiLajuAkhir} />
 
   if (!lengkap) {
     return (

@@ -183,7 +183,7 @@ function susunSumber(meta: DatasetMeta | null, konteks: Partial<Record<JenisLapi
   return [
     ['Batas kelurahan (OpenStreetMap)', 'Nama lokasi, garis batas, dan ringkasan', 'Dipakai'],
     ['Peta dasar (OpenFreeMap, OpenMapTiles)', 'Tampilan peta', 'Dipakai'],
-    ['Pencarian alamat (Nominatim)', 'Cari lokasi', 'Dipakai'],
+    ['Pencarian alamat (Nominatim, cadangan Photon)', 'Cari lokasi', 'Dipakai'],
     ['Sentinel-1 lewat ASF HyP3', 'Laju penurunan', p ? 'Dipakai' : 'Rencana'],
     ['GNSS CORS Pantura (Susilo dkk. 2023)', 'Titik ikat dan validasi', p?.validasi?.gnss?.length ? 'Dipakai' : 'Rencana'],
     ['DEM Copernicus GLO-30', geologiResmi ? 'Koreksi saat olah, dan cek batas satuan geologi' : 'Koreksi saat olah, dan perkiraan satuan geologi', p || konteks.geologi ? 'Dipakai' : 'Rencana'],

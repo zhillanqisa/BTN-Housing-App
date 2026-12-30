@@ -1,9 +1,9 @@
 // Kotak pencarian: saran instan dari data lokal saat mengetik,
-// alamat lewat Nominatim hanya saat menekan Enter / tombol Cari.
+// alamat lewat Nominatim (cadangan Photon) hanya saat menekan Enter / tombol Cari.
 import { useId, useMemo, useRef, useState } from 'react'
 import { CircleNotch, MagnifyingGlass, MapPin, X } from '@phosphor-icons/react'
 import { tempatWilayah } from '../lib/gazetteer'
-import { cariLokal, cariNominatim, normal, type HasilCari } from '../lib/geocode'
+import { cariAlamat, cariLokal, normal, type HasilCari } from '../lib/geocode'
 import { wilayahById } from '../lib/wilayah'
 import { useApp } from '../lib/store'
 import { Button, cx } from '../ui/primitives'
@@ -47,7 +47,7 @@ export default function SearchBox() {
     setStatus('memuat')
     setBuka(true)
     try {
-      const r = await cariNominatim(teks, c.signal, infoWilayah.viewbox)
+      const r = await cariAlamat(teks, c.signal, infoWilayah.viewbox)
       if (c.signal.aborted) return
       setDaring(r)
       setStatus(r.length ? 'diam' : 'kosong')
@@ -159,7 +159,7 @@ export default function SearchBox() {
           {status === 'kosong' && <p className="px-3 py-2 text-[12.5px] text-ink-2">Alamat tidak ditemukan di sekitar {infoWilayah.nama}. Coba nama kelurahan, atau klik langsung di peta.</p>}
           {status === 'galat' && <p className="px-3 py-2 text-[12.5px] text-ink-2">Pencarian alamat sedang tidak bisa dihubungi. Nama kelurahan tetap bisa dicari, atau klik langsung di peta.</p>}
           <p className="px-3 pb-1 pt-1.5 text-[11.5px] text-ink-3">
-            {daring.length > 0 ? 'Alamat dari Nominatim, data © OpenStreetMap.' : 'Tekan Cari untuk mencari alamat lewat Nominatim (OpenStreetMap).'}
+            {daring.length > 0 ? `Alamat dari ${daring.some((h) => h.sumber === 'photon') ? 'Photon (Komoot)' : 'Nominatim'}, data © OpenStreetMap.` : 'Tekan Cari untuk mencari alamat lewat Nominatim (OpenStreetMap).'}
           </p>
         </div>
       )}

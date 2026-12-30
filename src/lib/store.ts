@@ -4,11 +4,13 @@ import { useMemo } from 'react'
 import { create } from 'zustand'
 import { ADAPTASI_HARGA_MAKS, ADAPTASI_LUAS_BATAS, ADAPTASI_LUAS_M2, ADAPTASI_TINGGI_BATAS, ADAPTASI_TINGGI_CM, DEFAULT_TENOR, DEFAULT_THRESHOLDS, MAKS_BANDING, THRESHOLD_LIMITS } from './config'
 import { ambilDatasetDemo, cariKawasanDiTitik, indeksKawasan } from './data'
-import { ambilDeret, ambilGrid, type Grid } from './grid'
+import { sorotanWilayah } from './gazetteer'
+import { ambilDeret, ambilGrid, ambilIndeksUbin, ambilUbinDi, type Grid } from './grid'
 import { ambilGarisAir, type RuasAir } from './jaringan'
 import { berpotongan, luasM2 } from './ukur'
 import { ambilKonteks, JENIS_LAPIS, type JenisLapis, type LapisKonteks } from './konteks'
 import { bacaLokasi, kunciTitik, LABEL_TITIK, type Bacaan } from './lokasi'
+import { terpasang } from './pasang'
 import { urlWilayah, WILAYAH_AWAL, wilayahDiTitik, type IdWilayah } from './wilayah'
 import type { AsalPilihan, Dataset, DatasetMeta, Kawasan, ModePeta, Position, Selection, Tema, Tenor, Thresholds, TitikBanding } from './types'
 
@@ -171,23 +173,22 @@ export const useApp = create<AppState>()((set, get) => ({
     // permintaan lama yang selesai belakangan tidak boleh menimpa wilayah yang baru dipilih
     const ke = ++mintaKe
     set({ status: 'memuat', galat: null, konteks: {} })
-    // lapis konteks kecil dan tidak wajib, dimuat di samping data utama
-    for (const j of JENIS_LAPIS) {
-      void ambilKonteks(j, url.konteks[j]).then((l) => {
-        if (l && ke === mintaKe) set((s) => ({ konteks: { ...s.konteks, [j]: l } }))
-      })
-    }
     try {
       const [ds, grid] = await Promise.all([ambilDatasetDemo(url.kawasan), ambilGrid(url.grid)])
       if (ke !== mintaKe) return
       get().pakaiDataset(ds, grid)
       wilayahTermuat = w
-      // deret waktu adalah file terbesar: dimuat setelah peta dan laju tampil
-      if (grid) {
-        void ambilDeret(grid, url.grid).then((ok) => {
-          if (ok && get().grid === grid) set((s) => ({ versiGrid: s.versiGrid + 1 }))
+      // Lapis konteks tidak wajib dan jauh lebih besar dari data utama (ratusan KB): dimuat setelah kawasan
+      // dan grid terpasang, supaya peta laju di ponsel tidak menunggu unduhan yang berebut sinyal.
+      for (const j of JENIS_LAPIS) {
+        const u = url.konteks[j]
+        if (!u) continue
+        void ambilKonteks(j, u).then((l) => {
+          if (l && ke === mintaKe) set((s) => ({ konteks: { ...s.konteks, [j]: l } }))
         })
       }
+      // deret waktu adalah file terbesar: dimuat setelah peta dan laju tampil
+      if (grid) void muatDeretGrid(grid, url.grid)
     } catch (e) {
       if (ke !== mintaKe) return
       const galat = e instanceof Error ? e.message : 'Gagal memuat data.'
@@ -353,6 +354,71 @@ export const useApp = create<AppState>()((set, get) => ({
     return sah
   },
 }))
+
+/** Deret waktu grid: per ubin bila tersedia (hanya blok titik yang tampil diunduh), bila tidak seluruh file. */
+async function muatDeretGrid(grid: Grid, urlGrid: string): Promise<void> {
+  if (await ambilIndeksUbin(grid, urlGrid)) {
+    if (useApp.getState().grid !== grid) return
+    urlGridAktif = { grid, url: urlGrid }
+    muatUbinTampil()
+    // aplikasi terpasang dipakai juga tanpa sinyal: deret seluruh wilayah menyusul saat peramban senggang
+    if (terpasang()) jadwalkanDeretPenuh(grid, urlGrid)
+    return
+  }
+  if ((await ambilDeret(grid, urlGrid)) && useApp.getState().grid === grid) useApp.setState((s) => ({ versiGrid: s.versiGrid + 1 }))
+}
+
+let urlGridAktif: { grid: Grid; url: string } | null = null
+
+/** Unduh deret seluruh wilayah (satu file, sama dengan sebelum ada ubin) setelah peta dan laporan siap, supaya
+ *  grafik semua titik tetap ada saat luring. Hanya untuk aplikasi terpasang, dan tidak saat mode hemat data. */
+function jadwalkanDeretPenuh(grid: Grid, urlGrid: string): void {
+  const nav = navigator as Navigator & { connection?: { saveData?: boolean } }
+  if (grid.deret || nav.connection?.saveData) return
+  const mulai = () => {
+    if (useApp.getState().grid !== grid || grid.deret) return
+    void ambilDeret(grid, urlGrid).then((ok) => {
+      if (ok && useApp.getState().grid === grid) useApp.setState((s) => ({ versiGrid: s.versiGrid + 1 }))
+    })
+  }
+  const w = window as Window & { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }
+  setTimeout(() => (w.requestIdleCallback ? w.requestIdleCallback(mulai, { timeout: 10_000 }) : mulai()), 5000)
+}
+
+/** Muat ulang ubin deret yang gagal (tombol "Coba lagi" di laporan, atau saat sinyal kembali). */
+export function muatUlangDeret(): void {
+  muatUbinTampil()
+}
+
+/** Unduh ubin deret untuk titik yang tampil. Titik terpilih dan daftar banding lebih dulu, lokasi contoh menyusul;
+ *  versiGrid naik sekali per kelompok (bukan per ubin), supaya kartu dan laporan tidak digambar ulang berkali-kali. */
+function muatUbinTampil(): void {
+  const s = useApp.getState()
+  const g = s.grid
+  if (!g?.ubin) return
+  const kelompok: Position[][] = [[...(s.selection ? [s.selection.lngLat] : []), ...s.banding.map((t) => t.lngLat)], sorotanWilayah(s.wilayah).map((t) => t.lngLat)]
+  for (const titik of kelompok) {
+    if (!titik.length) continue
+    void Promise.all(titik.map((p) => ambilUbinDi(g, p))).then((hasil) => {
+      if (hasil.some(Boolean) && useApp.getState().grid === g) useApp.setState((x) => ({ versiGrid: x.versiGrid + 1 }))
+    })
+  }
+}
+
+// titik baru dipilih, banding bertambah, atau wilayah/grid berganti: ubin deret yang belum ada diunduh
+useApp.subscribe((s, p) => {
+  if (s.grid !== p.grid || s.selection !== p.selection || s.banding !== p.banding || s.wilayah !== p.wilayah) muatUbinTampil()
+})
+
+if (typeof window !== 'undefined') {
+  // sinyal kembali: ubin yang tadi gagal dicoba lagi tanpa perlu klik ulang
+  window.addEventListener('online', muatUbinTampil)
+  // baru dipasang dari tab peramban: siapkan deret seluruh wilayah untuk dipakai tanpa sinyal
+  window.addEventListener('appinstalled', () => {
+    const a = urlGridAktif
+    if (a && useApp.getState().grid === a.grid) jadwalkanDeretPenuh(a.grid, a.url)
+  })
+}
 
 /** Hook: bacaan untuk satu titik (blok piksel bila ada grid, kelurahan bila tidak). null = di luar wilayah. */
 export function useBacaan(lngLat: Position | null | undefined): Bacaan | null {

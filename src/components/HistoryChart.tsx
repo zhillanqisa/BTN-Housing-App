@@ -3,6 +3,8 @@
 // garis bidik saat kursor/keyboard, dan tabel sebagai padanan.
 import { useMemo, useState } from 'react'
 import { fmt } from '../lib/format'
+import { muatUlangDeret } from '../lib/store'
+import { Skeleton } from '../ui/primitives'
 
 const BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']
 
@@ -170,4 +172,19 @@ export default function HistoryChart({ deret }: { deret: [number, number][] }) {
       </details>
     </div>
   )
+}
+
+/** Isi bagian Riwayat: kerangka saat deret dimuat, ajakan cek koneksi bila ubin deret gagal diunduh, atau grafik. */
+export function SlotRiwayat({ memuat, gagal, deret }: { memuat: boolean; gagal: boolean; deret: [number, number][] }) {
+  if (memuat) return <Skeleton className="h-[132px] w-full" />
+  if (gagal)
+    return (
+      <div role="status" className="rounded-xl border border-line bg-surface-2 px-3 py-3 text-[13px] text-ink-2">
+        Riwayat titik ini belum termuat. Periksa koneksi internet; grafik muncul sendiri begitu tersambung.{' '}
+        <button type="button" onClick={muatUlangDeret} className="font-semibold text-ink underline underline-offset-2">
+          Coba lagi
+        </button>
+      </div>
+    )
+  return <HistoryChart deret={deret} />
 }

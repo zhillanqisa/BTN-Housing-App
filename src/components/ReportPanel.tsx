@@ -7,7 +7,7 @@ import { ArrowSquareOut, Check, CircleNotch, DownloadSimple, LinkSimple, MapPin,
 import { ringkasanAdaptasi } from '../lib/adaptasi'
 import { batasan, MAKS_BANDING, PRINSIP, RADIUS_PETA_AIR_M, TENORS } from '../lib/config'
 import { fmt, fmtKoordinat, fmtPeriode } from '../lib/format'
-import { lebarBlokM } from '../lib/grid'
+import { deretGagalDi, deretMemuatDi, lebarBlokM } from '../lib/grid'
 import { ruasDekat } from '../lib/jaringan'
 import { adalahTingkatBahaya, JENIS_LAPIS, KODE_ALUVIUM, konteksDi, LABEL_LAPIS, lapisBahaya, lapisTataRuang, statFitur, type FiturKonteks, type JenisLapis, type LapisKonteks } from '../lib/konteks'
 import { kunciTitik, LABEL_TITIK } from '../lib/lokasi'
@@ -18,8 +18,8 @@ import { kalimatStatus, klasifikasi, langkahBerikutnya, teksLaju } from '../lib/
 import { navigasi } from '../lib/router'
 import { jembatanPeta, useApp, useBacaan } from '../lib/store'
 import type { Kategori, Position } from '../lib/types'
-import { Button, IconButton, JudulBagian, KategoriBadge, Notice, Segmented, Skeleton } from '../ui/primitives'
-import HistoryChart from './HistoryChart'
+import { Button, IconButton, JudulBagian, KategoriBadge, Notice, Segmented } from '../ui/primitives'
+import { SlotRiwayat } from './HistoryChart'
 import { IsiRencanaAdaptasi, RingkasAdaptasi } from './RencanaAdaptasi'
 import TenorVisual from './TenorVisual'
 import { LangkahBernomor, PenampangTanah, StripSkala } from './VisualKonteks'
@@ -50,7 +50,9 @@ export function useLaporan() {
   const diBanding = banding.some((t) => kunciTitik(t.lngLat) === kunci)
   const lebarBlok = lebarBlokM(grid)
   // deret waktu grid dimuat belakangan: tampilkan kerangka, bukan "tidak tersedia"
-  const memuatDeret = titik && adaData && !!grid && !grid.deret
+  const memuatDeret = titik && adaData && !!grid && deretMemuatDi(grid, selection.lngLat)
+  // ubin gagal diunduh (mis. luring): ajak cek koneksi, karena datanya ada di server
+  const gagalDeret = titik && adaData && !!grid && deretGagalDi(grid, selection.lngLat)
   const periode = meta && meta.periode[0] && meta.periode[1] ? `${fmtPeriode(meta.periode[0])} sampai ${fmtPeriode(meta.periode[1])}` : null
   const judul = titik ? selection.label : k ? `Kelurahan ${k.nama}` : selection.label
   const subjudul = !kel ? 'Di luar wilayah uji' : titik ? `Kelurahan ${kel.nama}, Kecamatan ${kel.kecamatan}` : `Kecamatan ${kel.kecamatan}, ${meta?.wilayah ?? ''}`
@@ -161,6 +163,7 @@ export function useLaporan() {
     diBanding,
     lebarBlok,
     memuatDeret,
+    gagalDeret,
     periode,
     judul,
     subjudul,
@@ -466,7 +469,7 @@ export function IsiSumber({ L }: { L: Laporan }) {
 export default function ReportPanel() {
   const L = useLaporan()
   if (!L) return null
-  const { selection, k, kel, titik, kategori, adaData, kunci, diBanding, lebarBlok, memuatDeret, periode, judul, subjudul, rataKelurahan, meta, tenor, setTenor, banding, sibuk, pesan, unduh, salin, tambahBanding, tutup } = L
+  const { selection, k, kel, titik, kategori, adaData, kunci, diBanding, lebarBlok, memuatDeret, gagalDeret, periode, judul, subjudul, rataKelurahan, meta, tenor, setTenor, banding, sibuk, pesan, unduh, salin, tambahBanding, tutup } = L
 
   return (
     <section className="glass pa-enter flex min-h-0 flex-1 flex-col overflow-hidden rounded-[22px]" aria-label="Laporan Ambles">
@@ -529,7 +532,9 @@ export default function ReportPanel() {
               <>
                 <div data-tur="lap-riwayat" className="scroll-mt-3 border-t border-line pt-4">
                   <JudulBagian kanan={periode ? <span className="text-[12px] text-ink-3">{periode}</span> : undefined}>Riwayat</JudulBagian>
-                  <div className="mt-2">{memuatDeret ? <Skeleton className="h-[132px] w-full" /> : <HistoryChart deret={k.deret} />}</div>
+                  <div className="mt-2">
+                    <SlotRiwayat memuat={memuatDeret} gagal={gagalDeret} deret={k.deret} />
+                  </div>
                 </div>
 
                 <div data-tur="lap-proyeksi" className="scroll-mt-3 border-t border-line pt-4">

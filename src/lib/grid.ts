@@ -3,6 +3,7 @@
 // kepala JSON + biner Int16 little-endian, baris 0 = paling utara, indeks = baris * nx + kolom.
 import { BLOK_PIKSEL, MIN_PIKSEL_BLOK } from './config'
 import { lajuParoh, trenMedian, type LajuParoh, type Tren } from './tren'
+import { folderUbin, isiUbin, kunciUbin, urutanDalamUbin, validasiIndeksUbin } from './ubinDeret'
 import type { BBox, Position } from './types'
 
 export interface KepalaGrid {
@@ -39,10 +40,24 @@ export interface Grid {
   sigma: Int16Array
   /** urutan piksel valid di file deret; -1 bila piksel tidak valid */
   posisi: Int32Array
-  /** null sampai file deret selesai dimuat */
+  /** deret penuh; null sampai file deret selesai dimuat, atau selama deret dimuat per ubin */
   deret: Int16Array | null
+  /** deret per ubin (src/lib/ubinDeret.ts): hanya ubin di bawah titik yang dibaca yang diunduh */
+  ubin?: UbinGrid | null
   /** jaringan air minum per sel (1 = ada dalam sekitar kepala.air.lebarM); null bila wilayah tanpa data */
   air: Uint8Array | null
+}
+
+export interface UbinGrid {
+  ukuran: number
+  /** alamat folder ubin, diakhiri '/' */
+  dasar: string
+  /** urutan tiap piksel valid di dalam ubinnya; -1 untuk piksel tidak valid */
+  lokal: Int32Array
+  isi: Map<string, Int16Array>
+  /** ubin yang gagal dimuat; dicoba lagi saat titik berikutnya dibaca */
+  gagal: Set<string>
+  janji: Map<string, Promise<boolean>>
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -190,12 +205,12 @@ export interface StatTitik {
   tren: Tren | null
 }
 
-/** Statistik blok BLOK_PIKSEL x BLOK_PIKSEL piksel di sekitar titik. */
-export function statistikTitik(g: Grid, lngLat: Position): StatTitik {
-  const kosong: StatTitik = { nBlok: 0, nPiksel: 0, memadai: false, laju: null, sigma: null, sebaran: null, deret: [], tren: null }
+/** Piksel blok BLOK_PIKSEL x BLOK_PIKSEL di sekitar titik: jumlah yang di dalam wilayah dan indeks yang terukur.
+ *  null bila titik di luar grid. */
+function pikselBlok(g: Grid, lngLat: Position): { nBlok: number; terukur: number[] } | null {
   const p = pikselDi(g, lngLat)
-  if (!p) return kosong
-  const { nx, ny, nodata, luar, skalaLaju, skalaDeret, epoch } = g.kepala
+  if (!p) return null
+  const { nx, ny, nodata, luar } = g.kepala
   const jari = (BLOK_PIKSEL - 1) / 2
   const terukur: number[] = []
   let nBlok = 0
@@ -209,6 +224,27 @@ export function statistikTitik(g: Grid, lngLat: Position): StatTitik {
       if (v !== nodata) terukur.push(i)
     }
   }
+  return { nBlok, terukur }
+}
+
+const kunciPiksel = (g: Grid, u: UbinGrid, i: number) => kunciUbin(i % g.kepala.nx, Math.floor(i / g.kepala.nx), u.ukuran)
+
+/** Letak deret satu piksel valid: larik dan posisi awal nE nilainya. null bila belum dimuat. */
+function letakDeret(g: Grid, i: number): [Int16Array, number] | null {
+  const nE = g.kepala.epoch.length
+  if (g.deret) return [g.deret, g.posisi[i]! * nE]
+  const u = g.ubin
+  const isi = u?.isi.get(kunciPiksel(g, u, i))
+  return u && isi ? [isi, u.lokal[i]! * nE] : null
+}
+
+/** Statistik blok BLOK_PIKSEL x BLOK_PIKSEL piksel di sekitar titik. */
+export function statistikTitik(g: Grid, lngLat: Position): StatTitik {
+  const kosong: StatTitik = { nBlok: 0, nPiksel: 0, memadai: false, laju: null, sigma: null, sebaran: null, deret: [], tren: null }
+  const blok = pikselBlok(g, lngLat)
+  if (!blok) return kosong
+  const { nBlok, terukur } = blok
+  const { skalaLaju, skalaDeret, epoch } = g.kepala
   if (terukur.length < MIN_PIKSEL_BLOK) return { ...kosong, nBlok, nPiksel: terukur.length }
 
   const nilai = terukur.map((i) => g.laju[i]! * skalaLaju).sort(naik)
@@ -218,16 +254,17 @@ export function statistikTitik(g: Grid, lngLat: Position): StatTitik {
 
   let deret: [number, number][] = []
   let tren: Tren | null = null
-  const d = g.deret
-  if (d) {
+  // deret dipakai hanya bila seluruh piksel terukur blok sudah dimuat (file penuh atau semua ubinnya)
+  const letak = terukur.map((i) => letakDeret(g, i))
+  if (letak.every((l) => l !== null)) {
     const nE = epoch.length
-    deret = epoch.map((t, e) => [t, r1(median(terukur.map((i) => d[g.posisi[i]! * nE + e]!).sort(naik)) * skalaDeret)])
+    const sumber = letak as [Int16Array, number][]
+    deret = epoch.map((t, e) => [t, r1(median(sumber.map(([d, o]) => d[o + e]!).sort(naik)) * skalaDeret)])
     if (deret[0]) deret[0][1] = 0
     // laju paruh awal dan akhir per piksel, lalu median atas blok
     const y = new Float64Array(nE)
     const paroh: LajuParoh[] = []
-    for (const i of terukur) {
-      const o = g.posisi[i]! * nE
+    for (const [d, o] of sumber) {
       for (let e = 0; e < nE; e++) y[e] = d[o + e]! * skalaDeret
       const l = lajuParoh(epoch, y)
       if (l) paroh.push(l)
@@ -306,6 +343,81 @@ export async function ambilGrid(urlKepala: string): Promise<Grid | null> {
     console.warn('Grid piksel tidak termuat; aplikasi memakai rata-rata kelurahan.', e)
     return null
   }
+}
+
+/** Ubin yang masih perlu diunduh untuk blok titik (kosong bila grid tidak memakai ubin atau semua sudah ada). */
+function ubinKurang(g: Grid, lngLat: Position, termasukGagal: boolean): string[] {
+  const u = g.ubin
+  const blok = u && !g.deret ? pikselBlok(g, lngLat) : null
+  if (!u || !blok || blok.terukur.length < MIN_PIKSEL_BLOK) return []
+  const kunci = new Set(blok.terukur.map((i) => kunciPiksel(g, u, i)))
+  return [...kunci].filter((k) => !u.isi.has(k) && (termasukGagal || !u.gagal.has(k)))
+}
+
+/** Deret waktu blok titik masih dimuat? (kerangka grafik, bukan "tidak tersedia") */
+export function deretMemuatDi(g: Grid, lngLat: Position): boolean {
+  if (g.deret) return false
+  if (!g.ubin) return true
+  return ubinKurang(g, lngLat, false).length > 0
+}
+
+/** Ubin deret blok titik gagal diunduh (mis. sedang luring) dan tidak ada yang sedang dimuat. Grafik diganti
+ *  ajakan memeriksa koneksi, bukan "tidak tersedia", karena datanya ada di server. */
+export function deretGagalDi(g: Grid, lngLat: Position): boolean {
+  if (g.deret || !g.ubin) return false
+  return ubinKurang(g, lngLat, true).length > 0 && ubinKurang(g, lngLat, false).length === 0
+}
+
+/** Muat indeks ubin deret. false bila wilayah tidak punya ubin atau indeksnya tidak cocok dengan grid. */
+export async function ambilIndeksUbin(g: Grid, urlKepala: string): Promise<boolean> {
+  try {
+    const dasar = dasarUrl(urlKepala) + folderUbin(g.kepala.berkas.deret) + '/'
+    const res = await fetch(dasar + 'indeks.json')
+    if (!res.ok) return false
+    const { nx, ny, nValid, epoch } = g.kepala
+    const indeks = validasiIndeksUbin(await res.json(), { nx, ny, nE: epoch.length, nValid })
+    if (!indeks) return false
+    const lokal = urutanDalamUbin(nx, ny, indeks.ukuran, (i) => g.posisi[i]! >= 0)
+    g.ubin = { ukuran: indeks.ukuran, dasar, lokal, isi: new Map(), gagal: new Set(), janji: new Map() }
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Unduh ubin deret yang belum ada untuk blok titik. true bila ada yang berubah (termuat atau gagal). */
+export async function ambilUbinDi(g: Grid, lngLat: Position): Promise<boolean> {
+  const u = g.ubin
+  if (!u) return false
+  const { nx, ny, epoch } = g.kepala
+  const hasil = await Promise.all(
+    ubinKurang(g, lngLat, true).map((k) => {
+      let j = u.janji.get(k)
+      if (!j) {
+        const [tx, ty] = k.split('-').map(Number) as [number, number]
+        // dicoba lagi: selama mengunduh dihitung "memuat", bukan "gagal"
+        u.gagal.delete(k)
+        j = fetch(`${u.dasar}${k}.bin`)
+          .then(async (res) => {
+            if (!res.ok) throw new Error(String(res.status))
+            const isi = bacaInt16(await res.arrayBuffer())
+            if (isi.length !== isiUbin(u.lokal, nx, ny, u.ukuran, tx * u.ukuran, ty * u.ukuran) * epoch.length) throw new Error('ukuran ubin')
+            u.isi.set(k, isi)
+            u.gagal.delete(k)
+            return true
+          })
+          .catch((e: unknown) => {
+            console.warn(`Ubin deret ${k} tidak termuat; grafik riwayat titik ini tidak tersedia.`, e)
+            u.gagal.add(k)
+            return true
+          })
+          .finally(() => u.janji.delete(k))
+        u.janji.set(k, j)
+      }
+      return j
+    }),
+  )
+  return hasil.some(Boolean)
 }
 
 /** Muat deret waktu (file terbesar) setelah peta tampil. */

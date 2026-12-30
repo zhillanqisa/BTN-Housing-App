@@ -9,8 +9,8 @@ import { hitungProyeksi, kalimatStatus, teksProyeksi } from '../lib/risk'
 import { navigasi } from '../lib/router'
 import { useApp } from '../lib/store'
 import type { Position } from '../lib/types'
-import { Button, cx, IconButton, Notice, Segmented, Skeleton, Swatch, warnaKategori } from '../ui/primitives'
-import HistoryChart from './HistoryChart'
+import { Button, cx, IconButton, Notice, Segmented, Swatch, warnaKategori } from '../ui/primitives'
+import { SlotRiwayat } from './HistoryChart'
 import LembarBawah, { type PosisiLembar } from './LembarBawah'
 import { IsiRencanaAdaptasi, RingkasAdaptasi } from './RencanaAdaptasi'
 import { DaftarKonteks, IsiSumber, Langkah, useBarisKonteks, useLaporan, type Laporan } from './ReportPanel'
@@ -156,7 +156,7 @@ export default function LaporanMobile() {
   }, [fokusPeta])
 
   if (!L) return null
-  const { selection, k, kel, titik, kategori, adaData, diBanding, lebarBlok, memuatDeret, periode, judul, subjudul, rataKelurahan, meta, tenor, setTenor, banding, sibuk, pesan, unduh, salin, kabari, tambahBanding, tutup } = L
+  const { selection, k, kel, titik, kategori, adaData, diBanding, lebarBlok, memuatDeret, gagalDeret, periode, judul, subjudul, rataKelurahan, meta, tenor, setTenor, banding, sibuk, pesan, unduh, salin, kabari, tambahBanding, tutup } = L
   const lengkap = !!(k && kel && kategori)
 
   const bagian = lengkap
@@ -324,7 +324,7 @@ export default function LaporanMobile() {
           {adaData && (
             <>
               <Bagian id="lap-riwayat" judul="Riwayat" kanan={periode ? <span className="text-right text-[11.5px] leading-tight text-ink-3">{periode}</span> : undefined}>
-                {memuatDeret ? <Skeleton className="h-[132px] w-full" /> : <HistoryChart deret={k!.deret} />}
+                <SlotRiwayat memuat={memuatDeret} gagal={gagalDeret} deret={k!.deret} />
               </Bagian>
               <Bagian id="lap-proyeksi" judul="Proyeksi tenor">
                 <Segmented label="Tenor KPR" penuh nilai={tenor} onUbah={setTenor} opsi={TENORS.map((t) => ({ nilai: t, label: `${t} tahun` }))} />

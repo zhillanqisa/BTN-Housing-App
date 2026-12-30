@@ -280,6 +280,15 @@ function perangkatHemat(): boolean {
   return (n.hardwareConcurrency || 8) <= 4 || (n.deviceMemory ?? 8) <= 4 || !!n.connection?.saveData
 }
 
+/** Kerapatan piksel kanvas peta: dibatasi di HP bermemori kecil atau mode hemat data (deviceMemory hanya ada di
+ *  Chrome/Android; perangkat yang tidak melaporkannya tidak diubah). undefined = bawaan MapLibre. */
+function rasioPikselPeta(): number | undefined {
+  if (typeof navigator === 'undefined' || typeof window === 'undefined') return undefined
+  const n = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } }
+  const lemah = (n.deviceMemory ?? 8) <= 4 || !!n.connection?.saveData
+  return lemah && window.devicePixelRatio > MAP.rasioPikselHemat ? MAP.rasioPikselHemat : undefined
+}
+
 /** Jalankan fn setelah kamera berhenti dan ubin termuat. Diperiksa berkala, tidak bergantung pada satu event
  *  "idle" (bisa terlewat saat peta baru dimuat). Harus diam dua pemeriksaan berturut-turut: tepat setelah
  *  kamera berhenti, ubin tampilan akhir belum diminta. Paling lama menunggu 6 detik setelah kamera diam. */
@@ -1180,6 +1189,7 @@ export default function MapView({ aktif }: { aktif: boolean }) {
       maxPitch: 70,
       maxBounds: MAP.maxBounds,
       attributionControl: { compact: true },
+      pixelRatio: rasioPikselPeta(),
       // supaya kanvas bisa disalin ke PDF
       canvasContextAttributes: { preserveDrawingBuffer: true },
     })
@@ -1221,10 +1231,36 @@ export default function MapView({ aktif }: { aktif: boolean }) {
       setCadangan(true)
       map.setStyle(gayaCadangan(useApp.getState().tema))
     }
-    const batasWaktu = window.setTimeout(pakaiCadangan, 12000)
+    let batasWaktu = window.setTimeout(pakaiCadangan, 12000)
     map.on('error', () => {
       if (!gayaDimuat) pakaiCadangan()
     })
+
+    // Peta dasar sempat tidak termuat (sinyal putus, Wi-Fi ramai): dicoba lagi tiap 20 detik dan saat sinyal
+    // kembali, tanpa muat ulang halaman. Gaya asli baru dipasang setelah filenya terbukti bisa diunduh;
+    // bila tetap gagal, peta kembali ke gaya cadangan lewat jalur yang sama seperti saat pertama dibuka.
+    let mencobaPulih = false
+    const cobaPulih = async () => {
+      if (!modeCadangan.current || mencobaPulih || !navigator.onLine) return
+      mencobaPulih = true
+      try {
+        const url = MAP.styles[useApp.getState().tema]
+        const res = await fetch(url)
+        if (!res.ok || !modeCadangan.current || peta.current !== map) return
+        modeCadangan.current = false
+        gayaDimuat = false
+        setCadangan(false)
+        window.clearTimeout(batasWaktu)
+        batasWaktu = window.setTimeout(pakaiCadangan, 12000)
+        map.setStyle(url)
+      } catch {
+        // masih belum tersambung: dicoba lagi di putaran berikutnya
+      } finally {
+        mencobaPulih = false
+      }
+    }
+    const pewaktuPulih = window.setInterval(() => void cobaPulih(), 20_000)
+    window.addEventListener('online', cobaPulih)
 
     map.on('style.load', () => {
       gayaDimuat = true
@@ -1362,6 +1398,8 @@ export default function MapView({ aktif }: { aktif: boolean }) {
 
     return () => {
       window.clearTimeout(batasWaktu)
+      window.clearInterval(pewaktuPulih)
+      window.removeEventListener('online', cobaPulih)
       jembatanPeta.zoom = null
       jembatanPeta.aturUlang = null
       jembatanPeta.ambilGambar = null

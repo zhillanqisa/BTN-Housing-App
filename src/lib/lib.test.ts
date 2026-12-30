@@ -1,6 +1,7 @@
 // Tes unit: format, geometri, kategori + Proyeksi Tenor, dan router.
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fmt, fmtKoordinat, fmtPeriode, rentang, slug } from './format'
+import { aturUlangCariAlamat, cariAlamat } from './geocode'
 import { areaKm2, bboxOf, haversineKm, inBBox, pointInGeometry, pusatOf } from './geo'
 import { binLaju, hitungKategori, hitungProyeksi, kalimatProyeksi, kalimatStatus, klasifikasi, langkahBerikutnya, teksProyeksi } from './risk'
 import { bacaRute, buatHash, kunciRute } from './router'
@@ -183,5 +184,68 @@ describe('router', () => {
     expect(kunciRute(bacaRute('#/?w=semarang'))).toBe(kunciRute(bacaRute('#/?w=semarang')))
     expect(kunciRute(bacaRute('#/?w=semarang'))).not.toBe(kunciRute(bacaRute('#/?w=jakarta')))
     expect(kunciRute(bacaRute('#/dashboard'))).not.toBe(kunciRute(bacaRute('#/')))
+  })
+})
+
+describe('cariAlamat (Nominatim, cadangan Photon, simpanan)', () => {
+  const nominatimOk = [{ lat: '-6.964', lon: '110.41', name: 'Tanah Mas', display_name: 'Tanah Mas, Panggung Kidul, Semarang' }]
+  const photonOk = { type: 'FeatureCollection', features: [{ geometry: { coordinates: [110.4055, -6.964] }, properties: { name: 'GBI Tanah Mas', street: 'Jalan Pasir Mas Raya', district: 'Panggung Lor', city: 'Semarang' } }] }
+  let panggilan: string[] = []
+  const pasang = (jawab: (host: string) => Response | Promise<Response>) =>
+    vi.stubGlobal('fetch', async (u: URL | string) => {
+      const host = new URL(String(u)).host
+      panggilan.push(host)
+      return jawab(host)
+    })
+  const json = (isi: unknown, status = 200) => new Response(JSON.stringify(isi), { status, headers: { 'Content-Type': 'application/json' } })
+
+  beforeEach(() => {
+    aturUlangCariAlamat()
+    panggilan = []
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('memakai Nominatim, lalu menyimpan hasil supaya pencarian yang sama tidak dikirim ulang', async () => {
+    pasang(() => json(nominatimOk))
+    const a = await cariAlamat('Tanah Mas')
+    expect(a.map((h) => [h.label, h.sumber])).toEqual([['Tanah Mas', 'nominatim']])
+    const b = await cariAlamat('  tanah  MAS ')
+    expect(b).toEqual(a)
+    expect(panggilan).toEqual(['nominatim.openstreetmap.org'])
+  })
+
+  it('pindah ke Photon saat Nominatim menolak (429), dan beristirahat dari Nominatim sesudahnya', async () => {
+    pasang((h) => (h.startsWith('nominatim') ? json({}, 429) : json(photonOk)))
+    const a = await cariAlamat('Tanah Mas')
+    expect(a[0]).toMatchObject({ label: 'GBI Tanah Mas', sumber: 'photon', lngLat: [110.4055, -6.964] })
+    expect(a[0].sub).toBe('Jalan Pasir Mas Raya, Panggung Lor, Semarang')
+    await cariAlamat('Kaligawe')
+    expect(panggilan).toEqual(['nominatim.openstreetmap.org', 'photon.komoot.io', 'photon.komoot.io'])
+  })
+
+  it('pindah ke Photon saat Nominatim tidak bisa dihubungi atau tidak menemukan apa pun', async () => {
+    pasang((h) => (h.startsWith('nominatim') ? Promise.reject(new TypeError('Failed to fetch')) : json(photonOk)))
+    expect((await cariAlamat('Tanah Mas'))[0].sumber).toBe('photon')
+    aturUlangCariAlamat()
+    pasang((h) => (h.startsWith('nominatim') ? json([]) : json(photonOk)))
+    expect((await cariAlamat('Tanah Mas'))[0].sumber).toBe('photon')
+  })
+
+  it('"tidak ditemukan" bila satu layanan menjawab kosong; galat hanya bila semua layanan gagal', async () => {
+    pasang((h) => (h.startsWith('nominatim') ? json([]) : json({}, 503)))
+    expect(await cariAlamat('xyz')).toEqual([])
+    aturUlangCariAlamat()
+    pasang(() => json({}, 503))
+    await expect(cariAlamat('xyz')).rejects.toThrow()
+  })
+
+  it('batal dari pengguna tidak memicu cadangan', async () => {
+    const c = new AbortController()
+    pasang(() => {
+      c.abort()
+      return Promise.reject(new DOMException('aborted', 'AbortError'))
+    })
+    await expect(cariAlamat('Tanah Mas', c.signal)).rejects.toThrow()
+    expect(panggilan).toEqual(['nominatim.openstreetmap.org'])
   })
 })

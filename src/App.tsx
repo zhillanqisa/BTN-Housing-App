@@ -7,6 +7,7 @@ import { ArrowClockwise, FileText, ListChecks, MagnifyingGlass } from '@phosphor
 import LaporanMobile from './components/LaporanMobile'
 import MapChrome from './components/MapChrome'
 import MapView from './components/MapView'
+import PenjagaPeta from './components/PenjagaPeta'
 import NavBawah from './components/NavBawah'
 import ReportPanel from './components/ReportPanel'
 import SearchBox from './components/SearchBox'
@@ -269,7 +270,10 @@ export default function App() {
 
   return (
     <div className="relative h-dvh w-full overflow-hidden bg-bg text-ink">
-      <MapView aktif={halaman === 'peta'} />
+      {/* peta gagal dibuat (mis. HP tanpa WebGL2): hanya area peta yang diganti keterangan */}
+      <PenjagaPeta>
+        <MapView aktif={halaman === 'peta'} />
+      </PenjagaPeta>
       {halaman === 'peta' ? (
         <LapisanPeta />
       ) : (

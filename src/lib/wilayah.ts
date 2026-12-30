@@ -1,7 +1,8 @@
 // Wilayah yang dicakup SubTen. Tiap wilayah punya berkas data sendiri di public/data:
-//   <id>-kawasan.geojson, <id>-grid.json (+ .bin), <id>-konteks-{rdtr,rtrw,geologi,banjir,abrasi}.geojson
+//   <id>-kawasan.geojson, <id>-grid.json (+ .bin), <id>-konteks-{rdtr|rtrw,geologi,banjir,abrasi}.geojson (lihat Wilayah.lapis)
 // Ditulis oleh pipeline/06_ekspor.py, 07_konteks.py, dan 07c_bahaya.py dengan PA_WILAYAH=<id>.
 import { kunciRute, type Rute } from './router'
+import type { JenisLapis } from './konteks'
 import type { BBox, Position } from './types'
 
 export type IdWilayah = 'semarang' | 'jakarta' | 'pekalongan' | 'demak'
@@ -32,11 +33,14 @@ export interface Wilayah {
   viewbox: string
   /** Koordinat dari Nominatim (data © OpenStreetMap contributors, ODbL), 12 dan 14 November 2026 */
   tempat: Tempat[]
+  /** Lapis konteks yang punya file <id>-konteks-<lapis>.geojson. Tata ruang hanya salah satu: RDTR atau RTRW. */
+  lapis: readonly JenisLapis[]
 }
 
 export const DAFTAR_WILAYAH: Wilayah[] = [
   {
     id: 'semarang',
+    lapis: ['rtrw', 'geologi', 'banjir', 'abrasi'],
     nama: 'Kota Semarang',
     singkat: 'Semarang',
     keterangan: 'Jawa Tengah, 177 kelurahan',
@@ -72,6 +76,7 @@ export const DAFTAR_WILAYAH: Wilayah[] = [
   },
   {
     id: 'jakarta',
+    lapis: ['rdtr', 'geologi', 'banjir', 'abrasi'],
     nama: 'DKI Jakarta',
     singkat: 'Jakarta',
     keterangan: 'Lima kota daratan, 262 kelurahan',
@@ -101,6 +106,7 @@ export const DAFTAR_WILAYAH: Wilayah[] = [
   },
   {
     id: 'pekalongan',
+    lapis: ['rdtr', 'geologi', 'banjir', 'abrasi'],
     nama: 'Kota Pekalongan',
     singkat: 'Pekalongan',
     keterangan: 'Jawa Tengah, 27 kelurahan',
@@ -119,6 +125,7 @@ export const DAFTAR_WILAYAH: Wilayah[] = [
   },
   {
     id: 'demak',
+    lapis: ['rtrw', 'geologi', 'banjir', 'abrasi'],
     nama: 'Kabupaten Demak',
     singkat: 'Demak',
     keterangan: 'Jawa Tengah, 249 desa dan kelurahan',
@@ -174,12 +181,7 @@ export function urlWilayah(id: IdWilayah) {
   return {
     kawasan: `${dasar()}${id}-kawasan.geojson`,
     grid: `${dasar()}${id}-grid.json`,
-    konteks: {
-      rdtr: `${dasar()}${id}-konteks-rdtr.geojson`,
-      rtrw: `${dasar()}${id}-konteks-rtrw.geojson`,
-      geologi: `${dasar()}${id}-konteks-geologi.geojson`,
-      banjir: `${dasar()}${id}-konteks-banjir.geojson`,
-      abrasi: `${dasar()}${id}-konteks-abrasi.geojson`,
-    },
+    // hanya lapis yang filenya ada, supaya tidak ada permintaan yang pasti gagal (404)
+    konteks: Object.fromEntries((wilayahById(id)?.lapis ?? []).map((j) => [j, `${dasar()}${id}-konteks-${j}.geojson`])) as Partial<Record<JenisLapis, string>>,
   }
 }

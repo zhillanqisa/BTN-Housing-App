@@ -134,3 +134,15 @@ describe('file lapis bawaan', () => {
     }
   })
 })
+
+describe('daftar lapis per wilayah', () => {
+  // kunci saja (tanpa memuat isi): nama semua file konteks yang terbit
+  const berkas = Object.keys(import.meta.glob('../../public/data/*-konteks-*.geojson')).map((k) => k.split('/').pop())
+
+  it('setiap wilayah hanya meminta file konteks yang ada, dan semua file konteks terpakai', async () => {
+    const { DAFTAR_WILAYAH, urlWilayah } = await import('./wilayah')
+    const diminta = DAFTAR_WILAYAH.flatMap((w) => Object.values(urlWilayah(w.id).konteks).map((u) => u!.split('/').pop()))
+    expect(diminta.sort()).toEqual([...berkas].sort())
+    for (const w of DAFTAR_WILAYAH) expect(w.lapis.filter((j) => j === 'rdtr' || j === 'rtrw')).toHaveLength(1)
+  })
+})
